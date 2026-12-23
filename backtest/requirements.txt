@@ -1,0 +1,6 @@
+requests
+eth-abi
+eth-utils
+eth-hash[pycryptodome]
+pytest
+matplotlib
