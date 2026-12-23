@@ -3,3 +3,6 @@
 __pycache__/
 .pytest_cache/
 .DS_Store
+# built by dashboard/build.py; published by the workflow, not committed
+dashboard/site/data.json
+dashboard/site/data/

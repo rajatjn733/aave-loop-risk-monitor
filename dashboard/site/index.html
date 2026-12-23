@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wstETH loop risk monitor</title>
+<meta name="description" content="Daily risk monitor for wstETH/WETH looping on Aave v3 Ethereum: WETH utilisation, rate curve and carry.">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.35.2/plotly-basic.min.js"></script>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9;
+  --surface: #ffffff;
+  --ink: #191919;
+  --ink-2: #666666;
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --border: rgba(11, 11, 11, 0.10);
+  --band: rgba(11, 11, 11, 0.05);
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --good: #006c10;
+  --bad: #c0392b;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0b0b0b;
+    --surface: #191919;
+    --ink: #efefef;
+    --ink-2: #9c9c9c;
+    --grid: #303030;
+    --axis: #474747;
+    --border: rgba(255, 255, 255, 0.10);
+    --band: rgba(255, 255, 255, 0.06);
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --good: #53c556;
+    --bad: #eb6263;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b0b;
+  --surface: #191919;
+  --ink: #efefef;
+  --ink-2: #9c9c9c;
+  --grid: #303030;
+  --axis: #474747;
+  --border: rgba(255, 255, 255, 0.10);
+  --band: rgba(255, 255, 255, 0.06);
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --good: #53c556;
+  --bad: #eb6263;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 48px; }
+h1 { font-size: 26px; line-height: 1.25; margin: 0 0 8px; font-weight: 650; }
+h2 { font-size: 19px; margin: 40px 0 4px; font-weight: 650; }
+h3 { font-size: 15px; margin: 0 0 2px; font-weight: 600; }
+p { margin: 0 0 12px; }
+.lede { color: var(--ink-2); max-width: 70ch; }
+.meta { color: var(--ink-2); font-size: 13px; }
+.question { color: var(--ink-2); margin-bottom: 16px; max-width: 70ch; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 24px 0 8px; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; }
+.tile .label { color: var(--ink-2); font-size: 13px; }
+.tile .value { font-size: 28px; font-weight: 600; line-height: 1.2; margin: 4px 0 2px; }
+.tile .note { color: var(--ink-2); font-size: 13px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-top: 12px; }
+.caption { color: var(--ink-2); font-size: 13px; margin: 0 0 8px; }
+.chart { width: 100%; height: 300px; }
+.chart.tall { height: 380px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } .chart.tall { height: 500px; } }
+details { margin-top: 8px; font-size: 13px; }
+summary { cursor: pointer; color: var(--ink-2); }
+.table-wrap { overflow-x: auto; margin-top: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--ink-2); font-weight: 600; }
+a { color: var(--series-1); }
+.pos { color: var(--good); }
+.neg { color: var(--bad); }
+footer { margin-top: 48px; color: var(--ink-2); font-size: 13px; border-top: 1px solid var(--grid); padding-top: 16px; }
+footer ul { padding-left: 18px; margin: 4px 0 12px; }
+#error { display: none; background: var(--surface); border: 1px solid var(--bad); border-radius: 8px; padding: 12px 16px; margin-top: 16px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Aave v3 wstETH/WETH loop risk monitor</h1>
+  <p class="lede">Looping means depositing wstETH on Aave, borrowing WETH against it, buying more wstETH and repeating. It earns the staking yield on the whole position and pays the WETH borrow rate on the debt. This page tracks the two things that decide whether the trade pays: how stretched WETH borrowing is, and the gap between staking yield and borrow cost.</p>
+  <p class="meta">Data to <span id="data-to">…</span> (end of day, UTC) · updated daily · from 1 Jan 2024 · <span id="repo-link"></span></p>
+  <div id="error"></div>
+
+  <div class="tiles" aria-label="Latest values">
+    <div class="tile"><div class="label">WETH utilisation</div><div class="value" id="t-util">…</div><div class="note" id="t-util-note"></div></div>
+    <div class="tile"><div class="label">WETH borrow rate</div><div class="value" id="t-rate">…</div><div class="note">yearly (APR)</div></div>
+    <div class="tile"><div class="label">Carry, last 7 days</div><div class="value" id="t-carry">…</div><div class="note" id="t-carry-note"></div></div>
+    <div class="tile"><div class="label">10x loop, from carry alone</div><div class="value" id="t-lev">…</div><div class="note">yearly, last 30 days, before costs</div></div>
+  </div>
+
+  <h2>1. WETH utilisation and the rate curve</h2>
+  <p class="question">How close is WETH borrowing to the curve's kink, where the borrow rate starts rising fast? Loopers borrow WETH, so a spike here raises their costs.</p>
+
+  <div class="card">
+    <h3>Utilisation against the kink</h3>
+    <p class="caption">Share of supplied WETH that is borrowed. Above the dashed kink line, each extra point of utilisation costs much more. The shaded band is 18–29 Apr 2026, when utilisation hit 100%.</p>
+    <div class="chart" id="c-util" role="img" aria-label="Line chart of daily WETH utilisation and the kink"></div>
+    <h3 style="margin-top:12px">Borrow rate</h3>
+    <p class="caption">WETH variable borrow rate at the end of each day, yearly (APR).</p>
+    <div class="chart" id="c-rate" role="img" aria-label="Line chart of the daily WETH borrow rate"></div>
+    <details><summary>Data table (last 60 days) and full CSV</summary><div class="table-wrap" id="tbl-util"></div><p><a href="data/daily.csv" download>Download every day as CSV</a></p></details>
+  </div>
+
+  <div class="card">
+    <h3>Each day against the rate curve</h3>
+    <p class="caption">Each dot is one day's utilisation and borrow rate. Grey lines are the curve Aave's settings drew on four dates. Governance has flattened the part above the kink a lot since 2025, which is why recent dots sit low even at high utilisation.</p>
+    <div class="chart tall" id="c-curve" role="img" aria-label="Scatter of daily utilisation against borrow rate with rate curves"></div>
+  </div>
+
+  <div class="card">
+    <h3>Every change to WETH's rate settings</h3>
+    <p class="caption">The latest 10, newest first. Rate at full use = base + slope 1 + slope 2: the most a borrower pays at 100% utilisation. On 20 Apr 2026, during the April event, it was cut to 5%.</p>
+    <div class="table-wrap" id="tbl-changes"></div>
+    <details><summary>All changes since 1 Jan 2024</summary><div class="table-wrap" id="tbl-changes-all"></div></details>
+  </div>
+
+  <h2>2. Carry: staking yield minus borrow cost</h2>
+  <p class="question">How much does each extra turn of leverage earn? A loop at leverage L earns about L × staking yield − (L − 1) × borrow cost, so the gap between the two decides everything.</p>
+
+  <div class="grid2">
+    <div class="card">
+      <h3>Staking yield and borrow cost</h3>
+      <p class="caption">7-day averages, yearly. When the lines cross, looping stops paying.</p>
+      <div class="chart" id="c-yields" role="img" aria-label="Line chart of 7-day staking yield and WETH borrow cost"></div>
+    </div>
+    <div class="card">
+      <h3>Carry</h3>
+      <p class="caption">Staking yield minus borrow cost, 7-day average, yearly. Below zero, every turn of leverage loses money.</p>
+      <div class="chart" id="c-carry" role="img" aria-label="Line chart of 7-day carry"></div>
+    </div>
+  </div>
+  <div class="card">
+    <details><summary>Data table (last 60 days) and full CSV</summary><div class="table-wrap" id="tbl-carry"></div><p><a href="data/daily.csv" download>Download every day as CSV</a></p></details>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h3>Carry by year</h3>
+      <p class="caption">First day to last day of each year. The gap has shrunk every year. The latest year runs to the last day shown.</p>
+      <div class="chart" id="c-years" role="img" aria-label="Bar chart of carry by year"></div>
+      <div class="table-wrap" id="tbl-years"></div>
+    </div>
+    <div class="card">
+      <h3>What today's carry means at each leverage</h3>
+      <p class="caption">Yearly return on equity from carry alone. Leaves out swap, flash-loan and gas costs, and price moves such as a stETH depeg.</p>
+      <div class="table-wrap" id="tbl-lev"></div>
+    </div>
+  </div>
+
+  <footer>
+    <p><strong>Method.</strong> Every figure is read directly from Ethereum at the last block before 00:00 UTC each day, from two independent public RPC providers that must agree exactly. Utilisation = total WETH variable debt ÷ total aWETH. Staking yield and borrow cost come from the change in wstETH's stETH-per-token rate and Aave's WETH borrow index over 7 days, so they capture every rate spike rather than a quoted average. The wstETH supply rate on Aave (under 0.1% a year) is left out.</p>
+    <p><strong>Limits.</strong></p>
+    <ul>
+      <li>Daily readings miss intraday spikes in utilisation and rates.</li>
+      <li>Carry is not profit: entry and exit costs, and the risk of selling wstETH below its exchange rate in a depeg, can outweigh a small carry.</li>
+      <li>Aave prices wstETH at its exchange rate, so a market depeg does not trigger liquidations, but it does hurt anyone forced to exit.</li>
+    </ul>
+    <p><strong>Coming next:</strong> liquidations, concentration among the largest loopers, health factors, and the same market on Spark and Morpho.</p>
+  </footer>
+</main>
+
+<script>
+"use strict";
+const REPO_URL = "";  // set when the repository is public
+
+// ?theme=light or ?theme=dark overrides the system setting
+const themeParam = new URLSearchParams(location.search).get("theme");
+if (themeParam === "light" || themeParam === "dark") document.documentElement.dataset.theme = themeParam;
+
+const fmt = (x, d = 2) => (x == null || Number.isNaN(x)) ? "–" : x.toFixed(d);
+const pct = (x, d = 2) => (x == null || Number.isNaN(x)) ? "–" : x.toFixed(d) + "%";
+const signed = (x, d = 2) => (x == null) ? "–" : (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(d) + "%";
+
+function tokens() {
+  const s = getComputedStyle(document.documentElement);
+  const v = n => s.getPropertyValue(n).trim();
+  return { page: v("--page"), surface: v("--surface"), ink: v("--ink"), ink2: v("--ink-2"),
+           grid: v("--grid"), axis: v("--axis"), band: v("--band"),
+           s1: v("--series-1"), s2: v("--series-2"), s3: v("--series-3") };
+}
+
+function baseLayout(t, extra = {}) {
+  const axis = { gridcolor: t.grid, linecolor: t.axis, zeroline: false, tickfont: { color: t.ink2 },
+                 showline: true, fixedrange: false };
+  return Object.assign({
+    paper_bgcolor: t.surface, plot_bgcolor: t.surface,
+    font: { family: 'system-ui, -apple-system, "Segoe UI", sans-serif', color: t.ink2, size: 12 },
+    margin: { l: 52, r: 16, t: 8, b: 36 },
+    xaxis: Object.assign({}, axis, { type: "date", showspikes: true, spikemode: "across",
+                                     spikethickness: 1, spikecolor: t.axis, spikedash: "solid", spikesnap: "cursor" }),
+    yaxis: Object.assign({}, axis, { ticksuffix: "%" }),
+    hovermode: "x unified",
+    hoverlabel: { bgcolor: t.surface, bordercolor: t.axis, font: { color: t.ink } },
+    legend: { orientation: "h", x: 0, y: 1.02, yanchor: "bottom", font: { color: t.ink2 } },
+    showlegend: false,
+  }, extra);
+}
+
+const CONFIG = { displayModeBar: false, responsive: true };
+const line = (x, y, name, color, extra = {}) => Object.assign(
+  { x, y, name, type: "scatter", mode: "lines", line: { color, width: 2 },
+    hovertemplate: "%{y:.2f}%<extra>" + name + "</extra>" }, extra);
+
+function table(el, cols, rows) {
+  // cols: [{label, get, cls?}]; values set with textContent
+  const t = document.createElement("table");
+  const head = t.createTHead().insertRow();
+  cols.forEach(c => { const th = document.createElement("th"); th.textContent = c.label; head.appendChild(th); });
+  const body = t.createTBody();
+  rows.forEach(r => {
+    const tr = body.insertRow();
+    cols.forEach(c => { const td = tr.insertCell(); td.textContent = c.get(r); if (c.cls) td.className = c.cls(r) || ""; });
+  });
+  el.replaceChildren(t);
+}
+
+function render(D) {
+  const t = tokens();
+  const d = D.daily;
+  const last = D.latest;
+
+  document.getElementById("data-to").textContent = D.data_to;
+  if (REPO_URL) {
+    const a = document.createElement("a"); a.href = REPO_URL; a.textContent = "code and method";
+    document.getElementById("repo-link").replaceChildren(a);
+  } else {
+    document.getElementById("repo-link").textContent = "built " + D.built_at;
+  }
+
+  // Tiles
+  document.getElementById("t-util").textContent = pct(last.utilisation_pct, 1);
+  document.getElementById("t-util-note").textContent =
+    (last.gap_to_kink_pp >= 0 ? fmt(last.gap_to_kink_pp, 1) + " points below" : fmt(-last.gap_to_kink_pp, 1) + " points above")
+    + " the " + fmt(last.kink_pct, 0) + "% kink";
+  document.getElementById("t-rate").textContent = pct(last.borrow_rate_pct, 2);
+  const carryEl = document.getElementById("t-carry");
+  carryEl.textContent = signed(last.carry_pct);
+  document.getElementById("t-carry-note").textContent =
+    last.carry_sign + " for " + last.carry_streak_days + " day" + (last.carry_streak_days === 1 ? "" : "s") + " in a row";
+  const ten = D.leverage.find(x => x.leverage === 10);
+  document.getElementById("t-lev").textContent = ten ? signed(ten.return_30d_pct) : "–";
+
+  // 1a: utilisation and kink
+  const band = { type: "rect", xref: "x", yref: "paper", x0: "2026-04-18", x1: "2026-04-29T23:59",
+                 y0: 0, y1: 1, fillcolor: t.band, line: { width: 0 }, layer: "below" };
+  const bandIn = d.date[0] <= "2026-04-18" && d.date[d.date.length - 1] >= "2026-04-18";
+  Plotly.react("c-util", [
+    line(d.date, d.utilisation_pct, "Utilisation", t.s1),
+    line(d.date, d.kink_pct, "Kink", t.ink2, { line: { color: t.ink2, width: 1.5, dash: "dash", shape: "hv" } }),
+  ], baseLayout(t, { shapes: bandIn ? [band] : [], showlegend: true,
+                     yaxis: Object.assign(baseLayout(t).yaxis, { range: [50, 101] }) }), CONFIG);
+
+  // 1a: borrow rate
+  Plotly.react("c-rate", [line(d.date, d.borrow_rate_pct, "Borrow rate", t.s1)],
+               baseLayout(t, { shapes: bandIn ? [band] : [] }), CONFIG);
+
+  // 1b: days against the curve
+  const years = [...new Set(d.date.map(x => x.slice(0, 4)))];
+  const colors = [t.s1, t.s2, t.s3];
+  const points = years.slice(-3).map((y, i) => {
+    const idx = d.date.map((x, j) => x.startsWith(y) ? j : -1).filter(j => j >= 0);
+    return { x: idx.map(j => d.utilisation_pct[j]), y: idx.map(j => d.borrow_rate_pct[j]),
+             text: idx.map(j => d.date[j]), name: "Days in " + y, type: "scatter", mode: "markers",
+             marker: { color: colors[i], size: 8, opacity: 0.8, line: { color: t.surface, width: 1 } },
+             hovertemplate: "%{text}<br>Utilisation %{x:.1f}%<br>Rate %{y:.2f}%<extra></extra>" };
+  });
+  const dashes = ["dot", "dashdot", "dash", "solid"];
+  const curves = D.curves.map((c, i) => {
+    const xs = [], ys = [];
+    for (let k = 0; k <= 200; k++) {
+      const u = k / 2;
+      xs.push(u);
+      ys.push(u <= c.kink_pct ? c.base_pct + c.slope1_pct * u / c.kink_pct
+                              : c.base_pct + c.slope1_pct + c.slope2_pct * (u - c.kink_pct) / (100 - c.kink_pct));
+    }
+    const label = c.label === "Curve now" ? "Curve now" : "Curve on " + c.date;
+    return { x: xs, y: ys, name: label, type: "scatter", mode: "lines",
+             line: { color: i === D.curves.length - 1 ? t.ink : t.ink2, width: 1.5, dash: dashes[i % 4] },
+             hovertemplate: label + ": %{y:.2f}% at %{x:.1f}%<extra></extra>" };
+  });
+  const maxRate = Math.max(...d.borrow_rate_pct.filter(x => x != null));
+  Plotly.react("c-curve", [...curves, ...points], baseLayout(t, {
+    hovermode: "closest", hoverdistance: 24, showlegend: true,
+    xaxis: Object.assign(baseLayout(t).yaxis, { type: "linear", range: [60, 100.5], title: { text: "Utilisation", font: { color: t.ink2 } } }),
+    yaxis: Object.assign(baseLayout(t).yaxis, { range: [0, Math.max(10, Math.ceil(maxRate + 1))] }),
+    margin: { l: 52, r: 16, t: 8, b: 48 },
+  }), CONFIG);
+
+  // 1d: rate changes
+  const changeCols = [
+    { label: "From", get: r => r.date },
+    { label: "Kink", get: r => pct(r.kink_pct, 0) },
+    { label: "Base", get: r => pct(r.base_pct) },
+    { label: "Slope 1", get: r => pct(r.slope1_pct) },
+    { label: "Slope 2", get: r => pct(r.slope2_pct) },
+    { label: "Rate at kink", get: r => pct(r.rate_at_kink_pct) },
+    { label: "Rate at full use", get: r => pct(r.rate_at_full_use_pct) },
+  ];
+  const newestFirst = [...D.rate_changes].reverse();
+  table(document.getElementById("tbl-changes"), changeCols, newestFirst.slice(0, 10));
+  table(document.getElementById("tbl-changes-all"), changeCols, newestFirst);
+
+  // 2a: yields, and carry
+  Plotly.react("c-yields", [
+    line(d.date, d.staking_yield_pct, "Staking yield", t.s1),
+    line(d.date, d.borrow_cost_pct, "Borrow cost", t.s2),
+  ], baseLayout(t, { showlegend: true }), CONFIG);
+  Plotly.react("c-carry", [line(d.date, d.carry_pct, "Carry", t.s1)], baseLayout(t, {
+    shapes: [{ type: "line", xref: "paper", x0: 0, x1: 1, y0: 0, y1: 0,
+               line: { color: t.ink2, width: 1.5, dash: "dash" } }],
+  }), CONFIG);
+
+  // 2b: carry by year
+  Plotly.react("c-years", [{
+    x: D.carry_by_year.map(r => r.year), y: D.carry_by_year.map(r => r.carry_pct), type: "bar",
+    marker: { color: t.s1 }, width: 0.4,
+    text: D.carry_by_year.map(r => signed(r.carry_pct)), textposition: "outside",
+    textfont: { color: t.ink }, cliponaxis: false,
+    hovertemplate: "%{x}: %{y:.2f}%<extra></extra>",
+  }], baseLayout(t, { hovermode: "closest",
+    xaxis: Object.assign(baseLayout(t).yaxis, { type: "category", ticksuffix: "" }),
+    yaxis: Object.assign(baseLayout(t).yaxis, { rangemode: "tozero" }),
+    shapes: [{ type: "line", xref: "paper", x0: 0, x1: 1, y0: 0, y1: 0, line: { color: t.axis, width: 1 } }],
+    margin: { l: 52, r: 16, t: 24, b: 36 } }), CONFIG);
+  table(document.getElementById("tbl-years"), [
+    { label: "Year", get: r => r.year },
+    { label: "Days", get: r => r.first_day.slice(5) + " to " + r.last_day.slice(5) },
+    { label: "Staking yield", get: r => pct(r.staking_yield_pct) },
+    { label: "Borrow cost", get: r => pct(r.borrow_cost_pct) },
+    { label: "Carry", get: r => signed(r.carry_pct), cls: r => r.carry_pct >= 0 ? "pos" : "neg" },
+  ], D.carry_by_year);
+
+  // 2d: leverage
+  table(document.getElementById("tbl-lev"), [
+    { label: "Leverage", get: r => r.leverage + "x" },
+    { label: "Last 7 days", get: r => signed(r.return_7d_pct), cls: r => r.return_7d_pct >= 0 ? "pos" : "neg" },
+    { label: "Last 30 days", get: r => signed(r.return_30d_pct), cls: r => r.return_30d_pct >= 0 ? "pos" : "neg" },
+  ], D.leverage);
+
+  // data tables for the daily charts
+  const n = d.date.length, from = Math.max(0, n - 60);
+  const recent = [...Array(n - from).keys()].map(i => from + i).reverse();
+  table(document.getElementById("tbl-util"), [
+    { label: "Day", get: j => d.date[j] },
+    { label: "Utilisation", get: j => pct(d.utilisation_pct[j]) },
+    { label: "Kink", get: j => pct(d.kink_pct[j], 0) },
+    { label: "Borrow rate", get: j => pct(d.borrow_rate_pct[j]) },
+  ], recent);
+  table(document.getElementById("tbl-carry"), [
+    { label: "Day", get: j => d.date[j] },
+    { label: "Staking yield", get: j => pct(d.staking_yield_pct[j]) },
+    { label: "Borrow cost", get: j => pct(d.borrow_cost_pct[j]) },
+    { label: "Carry", get: j => signed(d.carry_pct[j]) },
+  ], recent);
+}
+
+let DATA = null;
+fetch("data.json", { cache: "no-cache" })
+  .then(r => { if (!r.ok) throw new Error("data.json: HTTP " + r.status); return r.json(); })
+  .then(D => { DATA = D; render(D); })
+  .catch(e => {
+    const el = document.getElementById("error");
+    el.style.display = "block";
+    el.textContent = "Could not load the data (" + e.message + "). If you opened this file directly, serve the folder instead, e.g. python -m http.server.";
+  });
+// redraw in the other palette when the system theme changes
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (DATA) render(DATA); });
+</script>
+</body>
+</html>

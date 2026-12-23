@@ -1,12 +1,12 @@
-# Plan: Aave v3 wstETH/WETH risk monitor on Dune
+# Plan: Aave v3 wstETH/WETH risk monitor
 
-Version: 0.2, 23 Dec 2026. Changes: history shown from 1 Jan 2024; wstETH supply rate out of scope
-Status: draft, not started.
+Version: 0.4, 23 Dec 2026. Changes: Dune dropped (paid); built instead as a Python pipeline reading free public RPCs, published as a static site on GitHub Pages and updated daily by GitHub Actions
+Status: panels 1 and 2 in progress; panels 3 and 4 not started.
 Companion to: `backtest/` in this repo. Both cover the same market, so each can link to the other.
 
 ## 1. Purpose
 
-A public Dune dashboard showing, live, the risks the backtest found for wstETH/WETH looping on Aave v3: borrow-rate spikes, a shrinking carry, crowding among large loopers, and almost no liquidations while Aave prices wstETH at its exchange rate.
+A public dashboard showing, updated daily, the risks the backtest found for wstETH/WETH looping on Aave v3: borrow-rate spikes, a shrinking carry, crowding among large loopers, and almost no liquidations while Aave prices wstETH at its exchange rate.
 
 Readers can check the backtest's conclusions against current data, and see when the risks it describes are building up.
 
@@ -18,9 +18,9 @@ Readers can check the backtest's conclusions against current data, and see when 
 | Panels in this phase | 1 to 4 (section 4) |
 | Deferred | Panel 5 (health-factor distribution of the largest positions) and panel 6 (Spark and Morpho Blue side by side) |
 | History shown | From 1 Jan 2024 to the latest day. Data before 2024 is left out because it is messy (Lido's old oracle before May 2023, Aave's market-price oracle before 24 Jun 2023) |
-| History loaded | Panels 1 and 3 still read Aave events from the market's launch (27 Jan 2023), because balances on 1 Jan 2024 are the sum of every earlier deposit and borrow. Only the charts start in 2024 |
+| History loaded | Daily snapshots from 24 Dec 2023, so 7-day windows are complete on 1 Jan 2024. Panel 3 replays balance events from the market's launch (27 Jan 2023), because balances on 1 Jan 2024 depend on every earlier event. Only the charts start in 2024 |
 | Out of scope | The wstETH supply rate on Aave, because the backtest's carry leaves it out |
-| Time step | Daily (UTC), plus the latest value where it's cheap to get |
+| Time step | Daily (UTC), at the last block before 00:00 UTC, as in the backtest. The site shows data up to the last complete day |
 | Unit | ETH. wstETH is converted at the staking exchange rate (stETH per wstETH) |
 
 **Note on scope:** the full dashboard is meant to cover 2–3 protocols. This phase covers one, so the dashboard should say so and list panel 6 as "coming next".
@@ -51,17 +51,15 @@ Taken from `backtest/collect_data.py`, which the backtest already checked on-cha
 - 1c. Counter: current utilisation, current borrow rate, and the gap to the kink in percentage points.
 - 1d. Table: every change to WETH's rate settings (date, kink, base rate, slope 1, slope 2).
 
-**Data:**
-- Borrow rate and indexes: Pool `ReserveDataUpdated` event (reserve, variableBorrowRate, variableBorrowIndex, liquidityIndex). It fires on every action, so take the last event of each day. Rates are in ray (1e27) and are yearly rates (APR).
-- Utilisation = total WETH variable debt / total aWETH supply.
-  - Total debt: rebuild the debt token's scaled supply from its `Mint` and `Burn` events (scaled amount = (value − balanceIncrease) / index for a mint; (value + balanceIncrease) / index for a burn), then multiply by that day's borrow index.
-  - Total aWETH: same method on the aWETH `Mint` and `Burn` events with the supply index.
-  - This matches how the backtest measured utilisation (`weth_debt / aweth_supply` in `backtest/collect_data.py`).
-- Rate settings: the Pool's `ReserveInterestRateStrategyChanged` event marks a new strategy contract. Newer strategy contracts (v3.1 onwards) emit `RateDataUpdate` with the kink and slopes per reserve. For the original v3.0 strategy, read the constants from the contract. Draw the curve in SQL from those settings using `sequence(0, 100)`.
+**Data:** one Multicall3 read per day at the end-of-day block, from two RPC providers:
+- `getReserveData(WETH)`: current variable borrow rate (yearly, ray), borrow index, and the address of the rate-strategy contract.
+- `totalSupply()` of aWETH and of the WETH variable debt token. Utilisation = debt / aWETH, as in the backtest.
+- Rate settings from the strategy contract: `getInterestRateDataBps(WETH)` on newer (v2) contracts, or the fixed getters (`OPTIMAL_USAGE_RATIO()` and others) on older (v1) ones. Same method as `reference/scan_rate_settings.py`.
+- Curve for 1b: below the kink, rate = base + slope1 × u / kink; above it, base + slope1 + slope2 × (u − kink) / (100 − kink).
 
 **Checks:** daily utilisation should match `weth_utilisation` in `backtest/data/processed/daily.csv` to within 0.1 percentage points. The borrow rate should agree with the rate implied by the backtest's `borrow_index` changes.
 
-**Bonus:** table 1d may answer the backtest's open question 2: why the borrow rate sat at 5.00% at 100% utilisation in April 2026.
+**Answered while preparing:** table 1d shows why the borrow rate sat at 5.00% at 100% utilisation in April 2026 (section 11).
 
 ### Panel 2: Carry (staking yield minus WETH borrow rate)
 
@@ -74,10 +72,10 @@ Taken from `backtest/collect_data.py`, which the backtest already checked on-cha
 - 2d. Small table: what the carry means for 3x, 5x and 10x, using L × staking yield − (L − 1) × borrow rate. Fees are left out, and a note under the table says so.
 
 **Data:**
-- Staking yield: the change in stETH per wstETH over time, annualised, from Lido's `TokenRebased` event. The rate is postTotalEther / postTotalShares, and yield comes from the change in that rate between reports. Read from late December 2023, so the first 7-day average is ready on 1 Jan 2024.
-- Borrow rate: from panel 1's query.
-- Carry = staking yield − WETH borrow rate, the same definition as `carry()` in `backtest/backtest.py`. The wstETH supply rate on Aave is out of scope (0.00–0.07% a year).
-- Compare like with like: convert both sides to the same basis, either both APR or both APY with daily compounding.
+- Staking rate: `stEthPerToken()` on the wstETH contract, in the same daily read. (Lido's `TokenRebased` event gives the same number, checked on-chain.)
+- Borrow cost: WETH borrow index from panel 1's read.
+- 7-day carry = (ln(rate_t / rate_t−7) − ln(index_t / index_t−7)) × 365 / 7, the same formula as `carry()` in `backtest/backtest.py`. The wstETH supply rate on Aave is out of scope.
+- Yearly carry (2b): first day to last day of each year, as in the backtest.
 
 **Checks:** yearly carry should match the backtest's figures to within 0.05 percentage points. Daily staking yield should match the change in `staking_rate` in `daily.csv`.
 
@@ -95,9 +93,9 @@ Taken from `backtest/collect_data.py`, which the backtest already checked on-cha
 - Balances per address: scaled balances from the `Mint`, `Burn` and `BalanceTransfer` events of awstETH and the WETH debt token, multiplied by the day's index. aTokens can be transferred, so `BalanceTransfer` is needed; debt tokens cannot.
 - E-mode: Pool `UserEModeSet` event; keep each address's latest category.
 - Implied leverage = collateral / (collateral − debt), both in ETH, with collateral valued at the Aave oracle price. This is not a health factor: health factors are left for panel 5.
-- Labels: Dune's `labels.addresses`, plus a short hand-made list for well-known looping products and smart-wallet services. Many of the largest positions will be contracts (vaults, managed strategies) rather than individuals. Say so on the dashboard, because one contract can stand for many users who would all exit at once.
+- Labels: a short hand-made list, with a source for each, for well-known looping products and smart-wallet services. Many of the largest positions will be contracts (vaults, managed strategies) rather than individuals. Say so on the dashboard, because one contract can stand for many users who would all exit at once.
 
-**Cost control:** rebuilding balances for every address every day is the most expensive query on the dashboard. Compute the history at weekly steps and the latest snapshot daily. If that is still slow, save the balance history as a Dune materialized view.
+**Source:** `eth_getLogs` on MEV Blocker's public RPC, which allows 10,000 blocks per request (tested 23 Dec 2026), so the full history is about 1,000 requests per token. Event counts are cross-checked on sample ranges against Tenderly's public RPC (1,500 blocks per request). Two ways to get balances, to be decided at this step: replay `Mint`/`Burn`/`BalanceTransfer` events (cheap, daily history), or collect the address list from events and read `scaledBalanceOf` at weekly blocks by Multicall3 (exact, more requests).
 
 **Checks:** the sum of all rebuilt debt balances should equal panel 1's total WETH debt to within 0.1%. Spot-check the top 3 addresses against `getUserReserveData` at a recent block, using the same RPC setup as the backtest.
 
@@ -112,72 +110,83 @@ Taken from `backtest/collect_data.py`, which the backtest already checked on-cha
 - 4d. Table: the 20 largest wstETH/WETH liquidations (date, borrower, debt repaid, collateral seized, liquidator, transaction link).
 
 **Data:**
-- Pool `LiquidationCall` event (collateralAsset, debtAsset, user, debtToCover, liquidatedCollateralAmount, liquidator, receiveAToken). Filter collateralAsset = wstETH and debtAsset = WETH.
-- Convert wstETH to ETH at that day's exchange rate from panel 2's staking-rate query.
+- Pool `LiquidationCall` event (collateralAsset, debtAsset, user, debtToCover, liquidatedCollateralAmount, liquidator, receiveAToken), from `eth_getLogs` on MEV Blocker, filtered by collateralAsset = wstETH. Keep debtAsset to split WETH debt from other debt.
+- Convert wstETH to ETH at that day's staking rate from panel 2's read.
 
 **Expected result:** almost nothing in the whole period, because Aave has priced wstETH at its exchange rate since 24 Jun 2023. That is the backtest's oracle finding, and an empty chart here is a result, not a bug. Show it with a text note so the reader doesn't think the panel is broken.
 
-**Checks:** count the liquidations from the raw event and from Dune's curated `lending` tables (if available for Aave v3), and compare a few transactions on Etherscan.
+**Checks:** compare event counts from MEV Blocker and Tenderly on sample ranges, and check a few transactions on Etherscan by hand.
 
 ## 5. Dashboard layout
 
-1. **Header text:** what the market is, why it matters (looping), a link to the backtest write-up, and "last updated".
+1. **Header text:** what the market is, why it matters (looping), a link to the backtest write-up, and "data to <last complete day>".
 2. **Row of counters:** current utilisation, current 7-day carry, top-10 share of WETH debt, liquidations in the last 30 days.
 3. Panel 1 (1a, 1b, 1d)
 4. Panel 2 (2a, 2b, 2d)
 5. Panel 3 (3a, 3c)
 6. Panel 4 (4a, 4d)
-7. **Footer text:** method notes, known limits, what's coming next (panels 5 and 6), and a link to the SQL on GitHub.
+7. **Footer text:** method notes, known limits, what's coming next (panels 5 and 6), and a link to the code on GitHub.
 
-Each chart gets a one-line caption saying what to look for, in plain words.
+Each chart gets a one-line caption saying what to look for, in plain words. Charts are interactive (hover for values, zoom by dragging) and work on a phone.
 
-## 6. Query structure
+## 6. Pipeline
 
-Build shared base queries first and have the panels read from them (Dune lets one query read another's results), so no logic is written twice.
+```
+collect.py  ->  data/raw/*.jsonl  ->  build.py  ->  data/processed/*.csv  ->  site/data.json + site/index.html
+                (append-only,          (data checks;      (one CSV per panel,      (static page, no server)
+                 resumable)             stops on errors)   readable on GitHub)
+```
 
-| Query | Output | Used by |
+| Part | What it does |
+|---|---|
+| `collect.py` | Finds each day's end-of-day block and makes the daily reads, from two providers (dRPC and Blast, as in the backtest). Reuses the backtest's RPC client, block search and resumable writer from `backtest/collect_data.py`. Later: event downloads for panels 3 and 4 |
+| `build.py` | Turns raw reads into one CSV per panel and `site/data.json`. Hard checks: no missing days, indexes never fall, both providers agree. Exits with an error if a check fails, so a bad day is never published |
+| `validate.py` | Compares the dashboard's numbers with the backtest's `daily.csv` and the rate-settings reference, on the days they share |
+| `site/index.html` | The page. Loads `data.json` and draws the charts with a charting library from a CDN |
+| `.github/workflows/dashboard.yml` | Daily at 01:30 UTC: run `collect.py`, `build.py` and `validate.py`; commit the new raw data back to the repo; publish `site/` to GitHub Pages |
+
+**Why commit the data:** each run only fetches days it doesn't have, and anyone can rebuild the page from the repo without RPC access.
+
+## 7. Build order
+
+| Step | Work | Status |
 |---|---|---|
-| `q_reserve_daily` | Per reserve per day: borrow rate, indexes | 1, 2, 3 |
-| `q_staking_rate_daily` | Per day: stETH per wstETH, staking yield | 2, 4 |
-| `q_weth_totals_daily` | Per day: total WETH debt, total aWETH, utilisation | 1, 3 |
-| `q_rate_strategy` | WETH rate-setting periods and curve points | 1 |
-| `q_positions` | Per address: wstETH collateral, WETH debt, e-mode (weekly history, latest daily) | 3 |
-| `q_liquidations` | wstETH liquidations, converted to ETH | 4 |
+| 1 | Daily reads for panels 1 and 2; `build.py` with checks; `validate.py` against the backtest | In progress |
+| 2 | Page with panels 1 and 2 and the header counters; check it locally | |
+| 3 | GitHub Actions workflow (tested when the repo is pushed) | |
+| 4 | Panel 4: liquidation events | |
+| 5 | Panel 3: positions and concentration | |
+| 6 | Captions, footer, phone layout, final checks | |
 
-Keep a copy of every query in the GitHub repo under `dune/queries/`, named as above, with the Dune query ID in a comment at the top.
-
-## 7. Build order and time
-
-| Step | Work | Days |
-|---|---|---|
-| 1 | Set up the Dune account. Check that the event tables in sections 4.1–4.4 exist under the names expected, and note the real names | 0.5 |
-| 2 | `q_reserve_daily`, `q_weth_totals_daily`; check against `daily.csv` | 1.5 |
-| 3 | Panel 1, including `q_rate_strategy` and the curve | 1 |
-| 4 | `q_staking_rate_daily`; panel 2; check yearly carry against the backtest | 1 |
-| 5 | Panel 4 (simple; one event) | 0.5 |
-| 6 | `q_positions`; panel 3, labels, RPC spot checks | 2 |
-| 7 | Layout, captions, header and footer text, counters | 1 |
-| 8 | Export SQL to the repo, write a short README, final checks | 0.5 |
-| | **Total** | **about 8 days** |
-
-Panel 4 comes before panel 3 because it's quick and finishes the "easy three" early. Panel 3 is the riskiest step, so leave room for it.
+Panel 4 comes before panel 3 because it's quick. Panel 3 is the riskiest step.
 
 ## 8. Risks and limits
 
-- **Table names:** Dune's decoded table names for Aave v3 and Lido could differ from those assumed here. Step 1 checks them before any building starts.
-- **Free-tier limits:** heavy queries (panel 3) may use up free credits or time out. Fall back to weekly history and materialized views.
-- **Scaled-balance maths:** small errors from rounding or a missed event type will add up over time. Section 4's checks against the backtest's RPC data are there to catch this.
+- **Free RPCs can change their limits or disappear.** Two providers are used for every read, and the collector retries and resumes. If one goes, swap in another; the backtest's notes list which free endpoints worked.
+- **GitHub Pages only goes live when the repo is pushed,** which is planned for when the project is complete. Until then the page is checked locally.
+- **Scheduled workflows on GitHub pause after 60 days without commits to the repo.** The daily data commit keeps it active.
+- **Scaled-balance maths (panel 3):** small errors from rounding or a missed event type would add up. Spot checks against `scaledBalanceOf` catch this.
 - **Labels:** many large addresses won't be labelled, and hand-made labels need a source for each.
 - **Daily steps** miss intraday spikes in utilisation and rates, as in the backtest.
 
 ## 9. Deliverables
 
-- A public Dune dashboard with panels 1 to 4
-- SQL for every query in `dune/queries/`, plus a README
+- A public page on GitHub Pages with panels 1 to 4, updated daily
+- The pipeline code in `dashboard/`, with a README
 - A short section in the backtest write-up linking to the dashboard, and the other way round
 
-## 10. Decisions needed before starting
+## 10. Decisions
 
-1. Dashboard title. Suggestion: "Aave v3 wstETH/WETH loop risk monitor".
-2. Put the SQL in the same GitHub repo as the backtest, or a separate one? Same repo is simpler and shows the link between the two.
-3. Build now, or after step 6 of the backtest?
+Decided: the code lives in this repo, next to the backtest; the dashboard is built before backtest step 6; no Dune (paid), so a Python pipeline and GitHub Pages instead.
+
+Still open: dashboard title. Suggestion: "Aave v3 wstETH/WETH loop risk monitor".
+
+## 11. Findings so far
+
+Checked on-chain on 23 Dec 2026.
+
+1. **The scaled-balance method is exact.** Over 1,000-block windows in Jan 2024 and Dec 2026, summing Mint and Burn events matched the change in `scaledTotalSupply()` of aWETH and the WETH debt token to every digit shown.
+2. **WETH's rate settings changed 30 times between 1 Jan 2024 and 30 Nov 2026, and once more by 22 Dec 2026** (daily RPC reads in `reference/weth_rate_settings_daily.csv`). The kink moved from 80% to 90% on 31 Jan 2024 and between 92% and 95% from Jul 2025. Slope 2, the steep part above the kink, was 80% until 16 Jul 2025, then cut to 60%, 40% and 20% within a week, to 8% on 2 Oct 2025, and has moved between 3% and 10% in 2026 (10% by 23 Dec 2026).
+3. **This answers the backtest's open question 2.** On 20 Apr 2026, during the April event, the settings became a 94% kink, 0% base, 2% slope 1 and 3% slope 2, so the rate at 100% utilisation was 0 + 2 + 3 = 5.00%. They went back to 92% / 2.35% / 6% on 18 May 2026. The change was in block 24918924.
+4. **The backtest's yearly carry is first day to last day of each year,** using the log change in staking rate and borrow index. The dashboard uses the same method.
+
