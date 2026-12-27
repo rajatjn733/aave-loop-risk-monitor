@@ -153,7 +153,7 @@ collect.py  ->  data/raw/*.jsonl  ->  build.py  ->  data/processed/*.csv  ->  si
 | 3 | GitHub Actions workflow (tested when the repo is pushed) | Written |
 | 4 | Panel 4: liquidation events | Done |
 | 5 | Panel 3: positions and concentration | Done |
-| 6 | Captions, footer, phone layout, final checks | |
+| 6 | Captions, footer, phone layout, final checks | Done, except a dry run of a one-day update (rerun after 00:30 UTC) |
 
 Panel 4 comes before panel 3 because it's quick. Panel 3 is the riskiest step.
 

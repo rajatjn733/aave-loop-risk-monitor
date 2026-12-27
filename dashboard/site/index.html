@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>wstETH loop risk monitor</title>
-<meta name="description" content="Daily risk monitor for wstETH/WETH looping on Aave v3 Ethereum: WETH utilisation, rate curve and carry.">
+<title>Aave v3 wstETH/WETH loop risk monitor</title>
+<meta name="description" content="Daily risk monitor for wstETH/WETH looping on Aave v3 Ethereum: WETH utilisation and the rate curve, carry, concentration among loopers, and liquidations.">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.35.2/plotly-basic.min.js"></script>
 <style>
 :root {
@@ -102,7 +102,7 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
 <body>
 <main>
   <h1>Aave v3 wstETH/WETH loop risk monitor</h1>
-  <p class="lede">Looping means depositing wstETH on Aave, borrowing WETH against it, buying more wstETH and repeating. It earns the staking yield on the whole position and pays the WETH borrow rate on the debt. This page tracks the two things that decide whether the trade pays: how stretched WETH borrowing is, and the gap between staking yield and borrow cost.</p>
+  <p class="lede">Looping means depositing wstETH on Aave, borrowing WETH against it, buying more wstETH and repeating. It earns the staking yield on the whole position and pays the WETH borrow rate on the debt. This page tracks whether the trade pays (how stretched WETH borrowing is, and the gap between staking yield and borrow cost) and how it can go wrong (how crowded the exit is, and when loops get liquidated).</p>
   <p class="meta">Data to <span id="data-to">…</span> (end of day, UTC) · updated daily · from 1 Jan 2024 · <span id="repo-link"></span></p>
   <div id="error"></div>
 
@@ -161,7 +161,7 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
   <div class="grid2">
     <div class="card">
       <h3>Carry by year</h3>
-      <p class="caption">First day to last day of each year. The gap has shrunk every year. The latest year runs to the last day shown.</p>
+      <p class="caption">First day to last day of each year. The latest year runs to the last day shown.</p>
       <div class="chart" id="c-years" role="img" aria-label="Bar chart of carry by year"></div>
       <div class="table-wrap" id="tbl-years"></div>
     </div>
@@ -231,15 +231,16 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
   </div>
 
   <footer>
-    <p><strong>Method.</strong> Every figure is read directly from Ethereum at the last block before 00:00 UTC each day, from two independent public RPC providers that must agree exactly. Utilisation = total WETH variable debt ÷ total aWETH. Staking yield and borrow cost come from the change in wstETH's stETH-per-token rate and Aave's WETH borrow index over 7 days, so they capture every rate spike rather than a quoted average. The wstETH supply rate on Aave (under 0.1% a year) is left out.</p>
+    <p><strong>Method.</strong> Market figures are read directly from Ethereum at the last block before 00:00 UTC each day, from two independent public RPC providers that must agree exactly. Utilisation = total WETH variable debt ÷ total aWETH. Staking yield and borrow cost come from the change in wstETH's stETH-per-token rate and Aave's WETH borrow index over 7 days, so they capture every rate spike rather than a quoted average. The wstETH supply rate on Aave (under 0.1% a year) is left out.</p>
     <p><strong>Limits.</strong></p>
     <ul>
       <li>Daily readings miss intraday spikes in utilisation and rates.</li>
+      <li>Concentration counts addresses, not people: one vault contract can stand for many depositors, and one person can use many addresses.</li>
       <li>Carry is not profit: entry and exit costs, and the risk of selling wstETH below its exchange rate in a depeg, can outweigh a small carry.</li>
       <li>Aave values wstETH at its exchange rate, capped by a maximum growth speed, so a market depeg does not trigger liquidations, but it does hurt anyone forced to exit. A wrong cap setting can, as on 10 Mar 2026; the daily readings here do not show it, because it was fixed the same day.</li>
     </ul>
-    <p><strong>Liquidations</strong> are Aave's <code>LiquidationCall</code> events with wstETH as collateral, from two log providers that must agree. Each day covers the blocks since the previous day's end-of-day block, so no block is missed or counted twice.</p>
     <p><strong>Concentration</strong> comes from replaying every wstETH-deposit and WETH-borrow event on Aave since the market launched in January 2023, which rebuilds each address's balance. Every run checks the result against the contracts (total supply, and the 50 largest holders one by one) before it is used. A looper is any address with both wstETH collateral and WETH debt. Its loop debt is the smaller of the two, with wstETH valued at the exchange rate, so debt that other collateral backs is left out. This is a lower bound when one account mixes several kinds of collateral.</p>
+    <p><strong>Liquidations</strong> are Aave's <code>LiquidationCall</code> events with wstETH as collateral, from two log providers that must agree. Each day covers the blocks since the previous day's end-of-day block, so no block is missed or counted twice.</p>
     <p><strong>Coming next:</strong> health factors, oracle-cap monitoring, and the same market on Spark and Morpho.</p>
   </footer>
 </main>
@@ -495,8 +496,8 @@ function render(D) {
   document.getElementById("t-liq-other").textContent = num(ls.other_n);
   document.getElementById("t-liq-other-note").textContent = eth(ls.other_eth) + " of wstETH seized";
   document.getElementById("t-liq-big").textContent = ls.loop_n ? eth(ls.loop_largest_eth) : "none";
-  document.getElementById("t-liq-30").textContent = plural(ls.all_last30_n, "liquidation");
-  document.getElementById("t-liq-30-note").textContent = plural(ls.loop_last30_n, "loop liquidation");
+  document.getElementById("t-liq-30").textContent = ls.all_last30_n.toLocaleString("en-US");
+  document.getElementById("t-liq-30-note").textContent = "wstETH liquidations, " + ls.loop_last30_n + " of them loops";
   const mths = L.monthly.map(m => m.month + "-15");
   const monthHover = (name) => "%{x|%b %Y}: %{y:,.1f} ETH<extra>" + name + "</extra>";
   Plotly.react("c-liq", [
@@ -504,7 +505,7 @@ function render(D) {
       marker: { color: t.s1, line: { color: t.surface, width: 1 } }, hovertemplate: monthHover("Loops (WETH debt)") },
     { x: mths, y: L.monthly.map(m => m.other_eth), name: "Other debt", type: "bar",
       marker: { color: t.s2, line: { color: t.surface, width: 1 } }, hovertemplate: monthHover("Other debt") },
-  ], baseLayout(t, { barmode: "stack", bargap: 0.35, showlegend: true,
+  ], baseLayout(t, { barmode: "stack", bargap: 0.35, showlegend: true, legend: Object.assign({}, baseLayout(t).legend, { traceorder: "normal" }),
     yaxis: Object.assign(baseLayout(t).yaxis, { ticksuffix: "", title: { text: "ETH", font: { color: t.ink2 } } }) }), CONFIG);
   table(document.getElementById("tbl-liq-month"), [
     { label: "Month", get: m => m.month },
