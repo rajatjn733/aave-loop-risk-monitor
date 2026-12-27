@@ -219,6 +219,24 @@ def liquidation_summary(events, last_day):
     }
 
 
+def check_concentration(conc, read_days):
+    """Errors for panel 3's daily rows: every shown day present, shares between 0 and 1."""
+    err = []
+    wanted = [d for d in read_days if d >= SHOW_FROM]
+    missing = sorted(set(wanted) - set(conc))
+    if missing:
+        err.append(f"concentration: {len(missing)} days missing, e.g. {missing[:5]}")
+    for d, r in conc.items():
+        for k in ("top10_share", "top50_share", "loop_share_of_weth_debt", "hhi"):
+            if not 0 <= r[k] <= 1:
+                err.append(f"concentration: {k} = {r[k]} on {d}")
+        if r["top10_share"] > r["top50_share"] + 1e-12:
+            err.append(f"concentration: top-10 share above top-50 share on {d}")
+    if conc and "top" not in conc[max(conc)]:
+        err.append("concentration: latest day has no top-20 list")
+    return err
+
+
 def write_csv(path, rows, cols):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="") as f:
@@ -248,6 +266,13 @@ def main():
             print("ERROR:", m)
         raise SystemExit("data checks failed; nothing written")
 
+    conc = {d: r for d, r in load(RAW / "concentration.jsonl").items() if d in rows_a}
+    err = check_concentration(conc, rows_a)
+    if err:
+        for m in err:
+            print("ERROR:", m)
+        raise SystemExit("data checks failed; nothing written")
+
     allrows = add_carry([transform(rows_a[d]) for d in sorted(rows_a)])
     rows = [r for r in allrows if r["date"] >= SHOW_FROM]
     years, lev, changes = carry_by_year(rows), leverage_table(rows), rate_changes(rows)
@@ -267,6 +292,18 @@ def main():
                 "collateral_wsteth", "collateral_eth", "liquidator"]
     write_csv(OUT / "liquidations.csv", events, liq_cols)
     write_csv(OUT / "liquidations_monthly.csv", monthly, list(monthly[0]))
+    conc_rows = [conc[d] for d in sorted(conc) if d >= SHOW_FROM]
+    conc_cols = ["date", "block", "loopers", "pure_loopers", "loop_debt_eth", "pure_loop_debt_eth",
+                 "loop_collateral_eth", "all_weth_debt_eth",
+                 "all_wsteth_collateral_eth", "loop_share_of_weth_debt", "top10_share", "top50_share",
+                 "hhi", "top10_collateral_share", "top50_collateral_share"]
+    write_csv(OUT / "concentration_daily.csv", conc_rows, conc_cols)
+    top = conc_rows[-1]["top"]
+    loop_debt = conc_rows[-1]["loop_debt_eth"]
+    for t in top:
+        t["share_of_loop_debt"] = t["loop_debt_eth"] / loop_debt
+    write_csv(OUT / "top_loopers.csv", top, ["address", "contract", "emode", "pure", "collateral_eth",
+                                              "debt_eth", "loop_debt_eth", "leverage", "share_of_loop_debt"])
     write_csv(OUT / "leverage.csv", lev, list(lev[0]))
 
     by_date = {r["date"]: r for r in rows}
@@ -296,6 +333,14 @@ def main():
         "carry_by_year": [{k: (rounded(v) if isinstance(v, float) else v) for k, v in y.items()}
                           for y in years],
         "leverage": [{k: rounded(v) for k, v in x.items()} for x in lev],
+        "concentration": {
+            "daily": {k: [rounded(r[k], 5) if isinstance(r[k], float) else r[k] for r in conc_rows]
+                      for k in ("date", "loopers", "pure_loopers", "top10_share", "top50_share",
+                                "loop_share_of_weth_debt", "hhi", "loop_debt_eth")},
+            "latest": {k: (rounded(v, 5) if isinstance(v, float) else v)
+                       for k, v in conc_rows[-1].items() if k != "top"},
+            "top": [{k: (rounded(v, 4) if isinstance(v, float) else v) for k, v in t.items()} for t in top],
+        },
         "liquidations": {
             "summary": {k: (rounded(v, 2) if isinstance(v, float) else v)
                         for k, v in liq_sum.items() if k != "largest"},

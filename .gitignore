@@ -6,3 +6,4 @@ __pycache__/
 # built by dashboard/build.py; published by the workflow, not committed
 dashboard/site/data.json
 dashboard/site/data/
+dashboard/data/cache/

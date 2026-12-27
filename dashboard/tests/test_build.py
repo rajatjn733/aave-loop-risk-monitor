@@ -138,3 +138,23 @@ def test_liquidation_events_value_and_split():
     assert months[0]["loop_eth"] == pytest.approx(2.4) and months[0]["other_n"] == 1
     s = build.liquidation_summary(ev, "2024-01-20")
     assert s["loop_n"] == 1 and s["other_n"] == 1 and s["all_last30_n"] == 2
+
+
+# Panel 3: concentration
+
+def conc_row(d, t10=0.4, t50=0.7, share=0.5, hhi=0.05, top=True):
+    r = {"date": d, "top10_share": t10, "top50_share": t50, "loop_share_of_weth_debt": share, "hhi": hhi}
+    if top:
+        r["top"] = []
+    return r
+
+
+def test_concentration_checks():
+    days = ["2024-01-01", "2024-01-02"]
+    good = {d: conc_row(d) for d in days}
+    assert build.check_concentration(good, days) == []
+    assert any("missing" in e for e in build.check_concentration({days[0]: conc_row(days[0])}, days))
+    bad = dict(good, **{days[1]: conc_row(days[1], t10=0.8, t50=0.7)})
+    assert any("above top-50" in e for e in build.check_concentration(bad, days))
+    no_top = dict(good, **{days[1]: conc_row(days[1], top=False)})
+    assert any("no top-20" in e for e in build.check_concentration(no_top, days))

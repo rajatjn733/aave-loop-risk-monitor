@@ -172,6 +172,40 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
     </div>
   </div>
 
+  <h2>3. Concentration among loopers</h2>
+  <p class="question">How much of the trade sits with a few addresses? If a handful of large loopers hold most of the debt and unwind together, they sell wstETH and repay WETH at the same moment, which is when exits are most expensive.</p>
+  <p class="caption">Loop debt here is the WETH debt that wstETH collateral covers: for each address with both, the smaller of its WETH debt and the value of its wstETH. Some large accounts back their WETH debt with wstETH and other staked ETH (weETH) together; only the part their wstETH covers counts.</p>
+
+  <div class="tiles" aria-label="Latest concentration figures">
+    <div class="tile"><div class="label">Loopers</div><div class="value" id="t-loopers">…</div><div class="note" id="t-loopers-note"></div></div>
+    <div class="tile"><div class="label">Top 10 hold</div><div class="value" id="t-top10">…</div><div class="note">of all loop debt</div></div>
+    <div class="tile"><div class="label">Loops' share of WETH borrowing</div><div class="value" id="t-loopshare">…</div><div class="note" id="t-loopshare-note"></div></div>
+    <div class="tile"><div class="label">Effective number of loopers</div><div class="value" id="t-eff">…</div><div class="note">1 ÷ Herfindahl index of loop debt</div></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <h3>Share of loop debt held by the largest loopers</h3>
+      <p class="caption">Each day's 10 and 50 largest loopers by wstETH-backed WETH debt.</p>
+      <div class="chart" id="c-conc" role="img" aria-label="Line chart of top-10 and top-50 shares of loop debt"></div>
+    </div>
+    <div class="card">
+      <h3>Loops' share of all WETH borrowing</h3>
+      <p class="caption">wstETH-backed WETH debt as a share of all WETH borrowed on Aave. High values mean WETH borrowing costs are driven by this one trade. The fall on 21 Jul 2025 is one account, <a href="https://etherscan.io/address/0x9600a48ed0f931d0c422d574e3275a90d8b22745">0x9600…2745</a>, moving about 230,000 ETH of collateral from wstETH to weETH while keeping its WETH debt.</p>
+      <div class="chart" id="c-loopshare" role="img" aria-label="Line chart of loops' share of all WETH debt"></div>
+    </div>
+  </div>
+  <div class="card">
+    <details><summary>Data table (last 60 days) and full CSV</summary><div class="table-wrap" id="tbl-conc"></div><p><a href="data/concentration_daily.csv" download>Download every day as CSV</a></p></details>
+  </div>
+
+  <div class="card">
+    <h3>The 20 largest loopers</h3>
+    <p class="caption">By wstETH-backed WETH debt, at the end of the latest day. "Mixed" means the account's WETH debt is larger than its wstETH, so other collateral backs the rest; for those, leverage is not shown because it depends on the other collateral too. For the rest, leverage = wstETH collateral ÷ (collateral − debt). Many of the largest are contracts (vaults, managed strategies, smart wallets), and one contract can stand for many users who would exit together.</p>
+    <p class="caption">As of 26 Dec 2026 the largest looper, <a href="https://etherscan.io/address/0x893aa69fbaa1ee81b536f0fbe3a3453e86290080">0x893a…0080</a>, is a subvault of Mellow's strETH ("Mellow stRATEGY") vault: its <code>vault()</code> points to <a href="https://etherscan.io/address/0x277c6a642564a91ff78b008022d65683cee5ccc5">0x277c…ccc5</a>, which lists it as one of eight subvaults. The third largest, <a href="https://etherscan.io/address/0xcdfa7efe670869c6b6be4375654e0b206ef49c89">0xcdfa…9c89</a>, is another of them, so one vault's strategy controls about 55% of all loop debt.</p>
+    <div class="table-wrap" id="tbl-top"></div>
+  </div>
+
   <h2>4. Liquidations</h2>
   <p class="question">Does this trade actually get liquidated? Aave values wstETH at its exchange rate against ETH, so a market depeg can't liquidate a loop (wstETH collateral, WETH debt). But that value is capped by how fast the rate is allowed to grow, and the cap's settings can be wrong. On 10 Mar 2026, from 11:46 to 15:53 UTC, a settings update made Aave value wstETH 2.84% below its exchange rate, and loops at around 14x leverage were liquidated within seconds. Borrowers of stablecoins against wstETH carry ETH price risk and are liquidated far more often.</p>
 
@@ -205,7 +239,8 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
       <li>Aave values wstETH at its exchange rate, capped by a maximum growth speed, so a market depeg does not trigger liquidations, but it does hurt anyone forced to exit. A wrong cap setting can, as on 10 Mar 2026; the daily readings here do not show it, because it was fixed the same day.</li>
     </ul>
     <p><strong>Liquidations</strong> are Aave's <code>LiquidationCall</code> events with wstETH as collateral, from two log providers that must agree. Each day covers the blocks since the previous day's end-of-day block, so no block is missed or counted twice.</p>
-    <p><strong>Coming next:</strong> concentration among the largest loopers, health factors, and the same market on Spark and Morpho.</p>
+    <p><strong>Concentration</strong> comes from replaying every wstETH-deposit and WETH-borrow event on Aave since the market launched in January 2023, which rebuilds each address's balance. Every run checks the result against the contracts (total supply, and the 50 largest holders one by one) before it is used. A looper is any address with both wstETH collateral and WETH debt. Its loop debt is the smaller of the two, with wstETH valued at the exchange rate, so debt that other collateral backs is left out. This is a lower bound when one account mixes several kinds of collateral.</p>
+    <p><strong>Coming next:</strong> health factors, oracle-cap monitoring, and the same market on Spark and Morpho.</p>
   </footer>
 </main>
 
@@ -408,6 +443,47 @@ function render(D) {
     { label: "Borrow cost", get: j => pct(d.borrow_cost_pct[j]) },
     { label: "Carry", get: j => signed(d.carry_pct[j]) },
   ], recent);
+
+  // 3: concentration
+  const K = D.concentration, kd = K.daily, kl = K.latest;
+  const share = (x, dgt = 1) => (x == null) ? "–" : (100 * x).toFixed(dgt) + "%";
+  document.getElementById("t-loopers").textContent = kl.loopers.toLocaleString("en-US");
+  document.getElementById("t-loopers-note").textContent = "addresses with wstETH collateral and WETH debt; " +
+    kl.pure_loopers.toLocaleString("en-US") + " back the debt with wstETH alone";
+  document.getElementById("t-top10").textContent = share(kl.top10_share);
+  document.getElementById("t-loopshare").textContent = share(kl.loop_share_of_weth_debt);
+  document.getElementById("t-loopshare-note").textContent =
+    Math.round(kl.loop_debt_eth).toLocaleString("en-US") + " of " + Math.round(kl.all_weth_debt_eth).toLocaleString("en-US") + " ETH";
+  document.getElementById("t-eff").textContent = kl.hhi ? (1 / kl.hhi).toFixed(0) : "–";
+  const pctOf = a => a.map(x => x == null ? null : 100 * x);
+  Plotly.react("c-conc", [
+    line(kd.date, pctOf(kd.top50_share), "Top 50", t.s1),
+    line(kd.date, pctOf(kd.top10_share), "Top 10", t.s2),
+  ], baseLayout(t, { showlegend: true, yaxis: Object.assign(baseLayout(t).yaxis, { range: [0, 100] }) }), CONFIG);
+  Plotly.react("c-loopshare", [line(kd.date, pctOf(kd.loop_share_of_weth_debt), "Loops' share", t.s1)],
+    baseLayout(t, { yaxis: Object.assign(baseLayout(t).yaxis, { range: [0, 100] }) }), CONFIG);
+  const kn = kd.date.length, kfrom = Math.max(0, kn - 60);
+  table(document.getElementById("tbl-conc"), [
+    { label: "Day", get: j => kd.date[j] },
+    { label: "Loopers", get: j => kd.loopers[j].toLocaleString("en-US") },
+    { label: "wstETH only", get: j => kd.pure_loopers[j].toLocaleString("en-US") },
+    { label: "Top 10", get: j => share(kd.top10_share[j]) },
+    { label: "Top 50", get: j => share(kd.top50_share[j]) },
+    { label: "Loops' share of WETH debt", get: j => share(kd.loop_share_of_weth_debt[j]) },
+  ], [...Array(kn - kfrom).keys()].map(i => kfrom + i).reverse());
+  const ethFmt = x => Math.round(x).toLocaleString("en-US");
+  table(document.getElementById("tbl-top"), [
+    { label: "#", get: r => String(K.top.indexOf(r) + 1) },
+    { label: "Address", get: r => r.address.slice(0, 6) + "…" + r.address.slice(-4),
+      link: r => /^0x[0-9a-fA-F]{40}$/.test(r.address) ? "https://etherscan.io/address/" + r.address : null },
+    { label: "Type", get: r => r.contract ? "contract" : "wallet" },
+    { label: "wstETH (ETH)", get: r => ethFmt(r.collateral_eth) },
+    { label: "WETH debt", get: r => ethFmt(r.debt_eth) },
+    { label: "Backed by wstETH", get: r => ethFmt(r.loop_debt_eth) },
+    { label: "Leverage", get: r => r.leverage == null ? "mixed" : r.leverage.toFixed(1) + "x" },
+    { label: "Share of loop debt", get: r => share(r.share_of_loop_debt) },
+    { label: "E-mode", get: r => r.emode ? String(r.emode) : "off" },
+  ], K.top);
 
   // 4: liquidations
   const L = D.liquidations, ls = L.summary;

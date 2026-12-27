@@ -30,6 +30,7 @@ from eth_utils import keccak
 
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE.parent / "backtest"))
+import positions  # noqa: E402
 from collect_data import (A_WETH, DEBT_WETH, MULTICALL, POOL, PROVIDERS, WETH, WSTETH,  # noqa: E402
                           Rpc, call, day_end, last_block_before, load, run)
 
@@ -181,12 +182,26 @@ def seed_blocks(path, days):
         print(f"blocks.jsonl: copied {len(rows)} days from the backtest")
 
 
+def position_inputs():
+    """End-of-day blocks and (staking rate, WETH borrow index) per day, for panel 3."""
+    reads, blocks = load(RAW / "reads_drpc.jsonl"), load(RAW / "blocks.jsonl")
+    days = {d: blocks[d]["block"] for d in sorted(blocks) if d in reads}
+    values = {d: (int(reads[d]["steth_per_wsteth"]) / 1e18, int(reads[d]["weth_borrow_index"]) / 1e27)
+              for d in days}
+    return days, values
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--start", type=date.fromisoformat, default=START)
     p.add_argument("--end", type=date.fromisoformat)
+    p.add_argument("--rebuild-positions", action="store_true",
+                   help="recompute panel 3's daily figures from the local event cache, then stop")
     a = p.parse_args()
     rpcs = [Rpc(n) for n in PROVIDERS]
+    if a.rebuild_positions:
+        positions.rebuild_daily(*position_inputs(), rpcs[0])
+        return
     head = int(rpcs[0]("eth_blockNumber", []), 16)
     head_ts = rpcs[0].timestamp(head)
     last_complete = datetime.fromtimestamp(head_ts, timezone.utc).date() - timedelta(1)
@@ -234,6 +249,9 @@ def main():
 
     if failed:
         raise SystemExit(f"{len(failed)} items failed; rerun to retry only those")
+
+    # Panel 3: replay balance events up to the last day, then check against the contracts.
+    positions.run(LogRpc("mevblocker"), rpcs[0], *position_inputs())
     print(f"collected {days[0]} to {days[-1]}")
 
 

@@ -1,7 +1,7 @@
 # Plan: Aave v3 wstETH/WETH risk monitor
 
 Version: 0.4, 23 Dec 2026. Changes: Dune dropped (paid); built instead as a Python pipeline reading free public RPCs, published as a static site on GitHub Pages and updated daily by GitHub Actions
-Status: panels 1, 2 and 4 built and checked locally; panel 3 not started. Not yet published.
+Status: panels 1–4 built and checked locally. Not yet published.
 Companion to: `backtest/` in this repo. Both cover the same market, so each can link to the other.
 
 ## 1. Purpose
@@ -83,21 +83,19 @@ Taken from `backtest/collect_data.py`, which the backtest already checked on-cha
 
 **Question:** how much of the trade sits with a few addresses, and so how crowded the exit would be if they unwound together?
 
+**Definition of loop debt (changed after finding 6):** for every address with both wstETH collateral and WETH debt, loop debt = min(WETH debt, wstETH value at the exchange rate). Pure loops (wstETH worth more than the debt) count in full; accounts that also back their WETH debt with other collateral, such as weETH, count only for the part their wstETH covers. This is a lower bound when one account mixes collateral; a proportional split would need every account's other collateral and is left out. The first version counted only pure loops, which missed 110 mixed accounts with 588,612 ETH of WETH debt on 26 Dec 2026 and made collateral rotations look like unwinds.
+
 **Charts:**
-- 3a. Lines over time: share of total WETH debt held by the top 10 and top 50 borrowers, and share of total wstETH collateral held by the top 10 and top 50 suppliers.
-- 3b. Counter: number of looper addresses, meaning addresses with both wstETH collateral and WETH debt. Show the count in e-mode 1 as well.
-- 3c. Table: top 20 loopers by WETH debt. Columns: address (with a label where known), wstETH collateral in ETH, WETH debt, implied leverage, and share of total WETH debt.
-- 3d. Counter: Herfindahl index of WETH debt (sum of squared shares), as a single concentration score.
+- 3a. Lines over time: share of loop debt held by the top 10 and top 50 loopers; loop debt as a share of all WETH borrowed.
+- 3b. Counters: number of loopers (and how many back their debt with wstETH alone), top-10 share, loops' share of WETH borrowing, and the effective number of loopers (1 ÷ Herfindahl index of loop debt).
+- 3c. Table: top 20 by loop debt. Columns: address, contract or wallet, wstETH collateral in ETH, WETH debt, debt backed by wstETH, leverage, share of loop debt, e-mode category. Leverage = collateral ÷ (collateral − debt) for pure loops; "mixed" for the rest, because their leverage depends on other collateral. Collateral is valued at the exchange rate, not the Aave oracle (which is capped and can sit below it), so a few pure loops show 16–18x.
+- Labels: no hand-made list, because it would go stale on a daily page. The largest looper is identified once, in a dated sentence (finding 7).
 
-**Data:**
-- Balances per address: scaled balances from the `Mint`, `Burn` and `BalanceTransfer` events of awstETH and the WETH debt token, multiplied by the day's index. aTokens can be transferred, so `BalanceTransfer` is needed; debt tokens cannot.
-- E-mode: Pool `UserEModeSet` event; keep each address's latest category.
-- Implied leverage = collateral / (collateral − debt), both in ETH, with collateral valued at the Aave oracle price. This is not a health factor: health factors are left for panel 5.
-- Labels: a short hand-made list, with a source for each, for well-known looping products and smart-wallet services. Many of the largest positions will be contracts (vaults, managed strategies) rather than individuals. Say so on the dashboard, because one contract can stand for many users who would all exit at once.
+**Data:** scaled balances per address from replaying the `Mint`, `Burn` and `BalanceTransfer` events of awstETH and the WETH debt token from the market's launch, plus the Pool's `UserEModeSet`, all from MEV Blocker's `eth_getLogs` (10,000 blocks per request). The full replay is 394,086 events to 26 Dec 2026. The replay state (each address's scaled balances) is committed as `data/raw/positions_state.json`, so daily runs only fetch new events; the raw events stay in a local cache (`data/cache/`, not committed). `collect.py --rebuild-positions` recomputes the daily figures from that cache after a change of definition.
 
-**Source:** `eth_getLogs` on MEV Blocker's public RPC, which allows 10,000 blocks per request (tested 23 Dec 2026), so the full history is about 1,000 requests per token. Event counts are cross-checked on sample ranges against Tenderly's public RPC (1,500 blocks per request). Two ways to get balances, to be decided at this step: replay `Mint`/`Burn`/`BalanceTransfer` events (cheap, daily history), or collect the address list from events and read `scaledBalanceOf` at weekly blocks by Multicall3 (exact, more requests).
+**Checks:** every run compares the replayed state with the contracts before saving it: `scaledTotalSupply()` of both tokens, and `scaledBalanceOf()` of the 50 largest holders of each. The rebuilt total WETH debt matches panel 1's total on all 1,091 days (worst gap about 4e-16, against a 0.1% limit). A rebuild must end at exactly the saved, checked state or it writes nothing.
 
-**Checks:** the sum of all rebuilt debt balances should equal panel 1's total WETH debt to within 0.1%. Spot-check the top 3 addresses against `getUserReserveData` at a recent block, using the same RPC setup as the backtest.
+**Result (26 Dec 2026):** 604 loopers (494 pure) hold 370,108 ETH of wstETH-backed WETH debt, 19.7% of all WETH borrowed on Aave (86% on 1 Jan 2024, as other WETH borrowing grew). The top 10 hold 90.0% and the effective number of loopers is about 4. Two subvaults of Mellow's strETH vault hold about 55% of all loop debt.
 
 ### Panel 4: Liquidations
 
@@ -154,7 +152,7 @@ collect.py  ->  data/raw/*.jsonl  ->  build.py  ->  data/processed/*.csv  ->  si
 | 2 | Page with panels 1 and 2 and the header counters; check it locally | Done |
 | 3 | GitHub Actions workflow (tested when the repo is pushed) | Written |
 | 4 | Panel 4: liquidation events | Done |
-| 5 | Panel 3: positions and concentration | |
+| 5 | Panel 3: positions and concentration | Done |
 | 6 | Captions, footer, phone layout, final checks | |
 
 Panel 4 comes before panel 3 because it's quick. Panel 3 is the riskiest step.
@@ -189,3 +187,5 @@ Checked on-chain on 23 Dec 2026.
 3. **This answers the backtest's open question 2.** On 20 Apr 2026, during the April event, the settings became a 94% kink, 0% base, 2% slope 1 and 3% slope 2, so the rate at 100% utilisation was 0 + 2 + 3 = 5.00%. They went back to 92% / 2.35% / 6% on 18 May 2026. The change was in block 24918924.
 4. **The backtest's yearly carry is first day to last day of each year,** using the log change in staking rate and borrow index. The dashboard uses the same method.
 5. **On 10 Mar 2026 an oracle-cap setting liquidated loops worth about 10,580 ETH of wstETH.** Aave's wstETH price adapter (`0xe1d97bf61901b075e9626c8a2340a7de385861ef`) reports min(exchange rate, snapshot rate grown at a maximum speed since the snapshot). At block 24626860 (11:46:11 UTC) its settings changed to a snapshot rate of 1.19193 dated 3 Mar 2026, about 3% below the real rate of 1.22885. The cap then valued wstETH at 1.193947 ETH per wstETH, 2.84% below the exchange rate, with `isCapped()` true. The oracle contract address did not change. About 20 loop positions were liquidated in blocks 24626860–24626867; the largest had a health factor of 1.0235 (about 14x leverage) just before. A new snapshot rate of 1.22828 took effect at block 24628089 (15:53:59 UTC), 4.1 hours later. End-of-day data shows nothing, because the price was back at the exchange rate by midnight. This is a real case of the backtest's "depeg passed into the oracle" stress scenario, caused by a configuration change rather than a market move.
+6. **Collateral rotations looked like unwinds under a pure-loop definition.** On 21 Jul 2025 account `0x9600a48ed0f931d0c422d574e3275a90d8b22745` (a minimal proxy with about $1.4B of collateral) withdrew about 230,000 ETH of wstETH and added weETH, keeping its roughly 340,000 ETH of WETH debt. Counting only accounts whose wstETH exceeds their debt, loop debt fell by 343,000 ETH that day. Panel 3 now counts the wstETH-backed part of every account's debt instead (see panel 3). On 26 Dec 2026 the account holds 70,594 ETH of wstETH against 344,459 ETH of WETH debt, at a health factor of 1.02.
+7. **The largest looper is a Mellow strETH subvault.** `0x893aa69fbaa1ee81b536f0fbe3a3453e86290080` is a proxy whose `vault()` is `0x277c6a642564a91ff78b008022d65683cee5ccc5`, whose share token reads "Mellow stRATEGY" (strETH) and whose `hasSubvault()` confirms the link; it is one of eight subvaults. The third largest looper, `0xcdfa7efe670869c6b6be4375654e0b206ef49c89`, is another. Together they hold about 55% of loop debt on 26 Dec 2026, so one vault's strategy decides most of this market's unwinds.
