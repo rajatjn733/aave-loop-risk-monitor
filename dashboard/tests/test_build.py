@@ -88,3 +88,53 @@ def test_clean_data_passes():
     a = {r: raw(r, i, index=1 + i / 1000, steth=1.2 + i / 1000)
          for i, r in enumerate(["2024-01-01", "2024-01-02", "2024-01-03"], 1)}
     assert build.check(a, a) == ([], [])
+
+
+# Panel 4: liquidations
+
+USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+TOKENS = {build.WETH: {"symbol": "WETH", "decimals": 18}, USDC: {"symbol": "USDC", "decimals": 6}}
+
+
+def event(debt_asset, wsteth, debt, block=1):
+    return {"block": block, "tx": "0x1", "log_index": 0, "collateral_asset": "0xw",
+            "debt_asset": debt_asset, "user": "0xu", "debt_to_cover": str(debt),
+            "collateral_amount": str(int(wsteth * 1e18)), "liquidator": "0xl", "receive_atoken": False}
+
+
+def liq_rows():
+    reads = {"2024-01-01": {"block": 100}, "2024-01-02": {"block": 200}, "2024-01-03": {"block": 300}}
+    liq = {"2024-01-01": {"from_block": 1, "to_block": 100, "events": []},
+           "2024-01-02": {"from_block": 101, "to_block": 200, "events": [event(build.WETH, 2, 10**18)]},
+           "2024-01-03": {"from_block": 201, "to_block": 300, "events": [event(USDC, 1, 5 * 10**6)]}}
+    return reads, liq
+
+
+def test_liquidation_checks_pass_on_clean_data():
+    reads, liq = liq_rows()
+    assert build.check_liquidations(liq, liq, reads) == []
+
+
+def test_liquidation_checks_catch_gaps_and_disagreement():
+    reads, liq = liq_rows()
+    other = {d: dict(r) for d, r in liq.items()}
+    other["2024-01-03"] = dict(other["2024-01-03"], events=[])
+    gappy = {d: dict(r) for d, r in liq.items()}
+    gappy["2024-01-03"] = dict(gappy["2024-01-03"], from_block=210)
+    assert any("disagree" in e for e in build.check_liquidations(liq, other, reads))
+    assert any("gap or overlap" in e for e in build.check_liquidations(gappy, gappy, reads))
+    del gappy["2024-01-02"]
+    assert any("not collected" in e for e in build.check_liquidations(gappy, gappy, reads))
+
+
+def test_liquidation_events_value_and_split():
+    _, liq = liq_rows()
+    ev = build.liquidation_events(liq, {d: 1.2 for d in liq}, TOKENS)
+    assert [e["loop"] for e in ev] == [True, False]
+    assert ev[0]["collateral_eth"] == pytest.approx(2.4)
+    assert ev[1]["debt_repaid"] == pytest.approx(5.0)
+    months = build.liquidations_by_month(ev, "2024-01-01", "2024-03-15")
+    assert [m["month"] for m in months] == ["2024-01", "2024-02", "2024-03"]
+    assert months[0]["loop_eth"] == pytest.approx(2.4) and months[0]["other_n"] == 1
+    s = build.liquidation_summary(ev, "2024-01-20")
+    assert s["loop_n"] == 1 and s["other_n"] == 1 and s["all_last30_n"] == 2

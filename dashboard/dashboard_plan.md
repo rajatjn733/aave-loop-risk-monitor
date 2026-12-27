@@ -1,7 +1,7 @@
 # Plan: Aave v3 wstETH/WETH risk monitor
 
 Version: 0.4, 23 Dec 2026. Changes: Dune dropped (paid); built instead as a Python pipeline reading free public RPCs, published as a static site on GitHub Pages and updated daily by GitHub Actions
-Status: panels 1 and 2 in progress; panels 3 and 4 not started.
+Status: panels 1, 2 and 4 built and checked locally; panel 3 not started. Not yet published.
 Companion to: `backtest/` in this repo. Both cover the same market, so each can link to the other.
 
 ## 1. Purpose
@@ -104,18 +104,17 @@ Taken from `backtest/collect_data.py`, which the backtest already checked on-cha
 **Question:** does this market actually get liquidated, and did that change when the oracle changed?
 
 **Charts:**
-- 4a. Bar chart: daily liquidated collateral in ETH, wstETH collateral / WETH debt only. Mark 31 Jan 2024 (e-mode limits raised to 93% LTV / 95% threshold) and 18–29 Apr 2026 (WETH at 100% utilisation).
-- 4b. Same bars for all liquidations with wstETH as collateral and any debt, for context.
+- 4a/4b. Stacked bar chart by month: wstETH seized in ETH, split into loops (WETH debt) and other debt (mostly stablecoins). Monthly rather than daily, because daily bars over three years are too thin to read.
 - 4c. Counters: total liquidated since 1 Jan 2024, number of liquidations, and the largest single one.
-- 4d. Table: the 20 largest wstETH/WETH liquidations (date, borrower, debt repaid, collateral seized, liquidator, transaction link).
+- 4d. Table: the 20 largest wstETH/WETH liquidations (date with transaction link, debt repaid, collateral seized, borrower), and behind a toggle the 20 largest with any debt.
 
 **Data:**
 - Pool `LiquidationCall` event (collateralAsset, debtAsset, user, debtToCover, liquidatedCollateralAmount, liquidator, receiveAToken), from `eth_getLogs` on MEV Blocker, filtered by collateralAsset = wstETH. Keep debtAsset to split WETH debt from other debt.
 - Convert wstETH to ETH at that day's staking rate from panel 2's read.
 
-**Expected result:** almost nothing in the whole period, because Aave has priced wstETH at its exchange rate since 24 Jun 2023. That is the backtest's oracle finding, and an empty chart here is a result, not a bug. Show it with a text note so the reader doesn't think the panel is broken.
+**Result (23 Dec 2026):** not the near-empty chart expected. 2,122 wstETH liquidations since 1 Jan 2024, 50 of them loops (WETH debt), seizing 11,003 ETH of wstETH; most of that in one event on 10 Mar 2026 (finding 5). Other debt (mostly stablecoins): 2,072 liquidations, 170,859 ETH.
 
-**Checks:** compare event counts from MEV Blocker and Tenderly on sample ranges, and check a few transactions on Etherscan by hand.
+**Checks (in `build.py`):** both providers must return identical events for every day; each day's range must start one block after the previous day's end and end at that day's end-of-day block, so no block is missed or counted twice; every day since 1 Jan 2024 must be present. Check a few transactions on Etherscan by hand.
 
 ## 5. Dashboard layout
 
@@ -151,10 +150,10 @@ collect.py  ->  data/raw/*.jsonl  ->  build.py  ->  data/processed/*.csv  ->  si
 
 | Step | Work | Status |
 |---|---|---|
-| 1 | Daily reads for panels 1 and 2; `build.py` with checks; `validate.py` against the backtest | In progress |
-| 2 | Page with panels 1 and 2 and the header counters; check it locally | |
-| 3 | GitHub Actions workflow (tested when the repo is pushed) | |
-| 4 | Panel 4: liquidation events | |
+| 1 | Daily reads for panels 1 and 2; `build.py` with checks; `validate.py` against the backtest | Done |
+| 2 | Page with panels 1 and 2 and the header counters; check it locally | Done |
+| 3 | GitHub Actions workflow (tested when the repo is pushed) | Written |
+| 4 | Panel 4: liquidation events | Done |
 | 5 | Panel 3: positions and concentration | |
 | 6 | Captions, footer, phone layout, final checks | |
 
@@ -189,4 +188,4 @@ Checked on-chain on 23 Dec 2026.
 2. **WETH's rate settings changed 30 times between 1 Jan 2024 and 30 Nov 2026, and once more by 22 Dec 2026** (daily RPC reads in `reference/weth_rate_settings_daily.csv`). The kink moved from 80% to 90% on 31 Jan 2024 and between 92% and 95% from Jul 2025. Slope 2, the steep part above the kink, was 80% until 16 Jul 2025, then cut to 60%, 40% and 20% within a week, to 8% on 2 Oct 2025, and has moved between 3% and 10% in 2026 (10% by 23 Dec 2026).
 3. **This answers the backtest's open question 2.** On 20 Apr 2026, during the April event, the settings became a 94% kink, 0% base, 2% slope 1 and 3% slope 2, so the rate at 100% utilisation was 0 + 2 + 3 = 5.00%. They went back to 92% / 2.35% / 6% on 18 May 2026. The change was in block 24918924.
 4. **The backtest's yearly carry is first day to last day of each year,** using the log change in staking rate and borrow index. The dashboard uses the same method.
-
+5. **On 10 Mar 2026 an oracle-cap setting liquidated loops worth about 10,580 ETH of wstETH.** Aave's wstETH price adapter (`0xe1d97bf61901b075e9626c8a2340a7de385861ef`) reports min(exchange rate, snapshot rate grown at a maximum speed since the snapshot). At block 24626860 (11:46:11 UTC) its settings changed to a snapshot rate of 1.19193 dated 3 Mar 2026, about 3% below the real rate of 1.22885. The cap then valued wstETH at 1.193947 ETH per wstETH, 2.84% below the exchange rate, with `isCapped()` true. The oracle contract address did not change. About 20 loop positions were liquidated in blocks 24626860–24626867; the largest had a health factor of 1.0235 (about 14x leverage) just before. A new snapshot rate of 1.22828 took effect at block 24628089 (15:53:59 UTC), 4.1 hours later. End-of-day data shows nothing, because the price was back at the exchange rate by midnight. This is a real case of the backtest's "depeg passed into the oracle" stress scenario, caused by a configuration change rather than a market move.

@@ -95,6 +95,7 @@ a { color: var(--series-1); }
 .neg { color: var(--bad); }
 footer { margin-top: 48px; color: var(--ink-2); font-size: 13px; border-top: 1px solid var(--grid); padding-top: 16px; }
 footer ul { padding-left: 18px; margin: 4px 0 12px; }
+code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
 #error { display: none; background: var(--surface); border: 1px solid var(--bad); border-radius: 8px; padding: 12px 16px; margin-top: 16px; }
 </style>
 </head>
@@ -171,15 +172,40 @@ footer ul { padding-left: 18px; margin: 4px 0 12px; }
     </div>
   </div>
 
+  <h2>4. Liquidations</h2>
+  <p class="question">Does this trade actually get liquidated? Aave values wstETH at its exchange rate against ETH, so a market depeg can't liquidate a loop (wstETH collateral, WETH debt). But that value is capped by how fast the rate is allowed to grow, and the cap's settings can be wrong. On 10 Mar 2026, from 11:46 to 15:53 UTC, a settings update made Aave value wstETH 2.84% below its exchange rate, and loops at around 14x leverage were liquidated within seconds. Borrowers of stablecoins against wstETH carry ETH price risk and are liquidated far more often.</p>
+
+  <div class="tiles" aria-label="Liquidation totals since 1 Jan 2024">
+    <div class="tile"><div class="label">Loop liquidations since 2024</div><div class="value" id="t-liq-loop">…</div><div class="note" id="t-liq-loop-note"></div></div>
+    <div class="tile"><div class="label">Other wstETH liquidations</div><div class="value" id="t-liq-other">…</div><div class="note" id="t-liq-other-note"></div></div>
+    <div class="tile"><div class="label">Largest loop liquidation</div><div class="value" id="t-liq-big">…</div><div class="note">wstETH seized, in ETH</div></div>
+    <div class="tile"><div class="label">Last 30 days</div><div class="value" id="t-liq-30">…</div><div class="note" id="t-liq-30-note"></div></div>
+  </div>
+
+  <div class="card">
+    <h3>wstETH seized by liquidators, by month</h3>
+    <p class="caption">wstETH collateral seized, valued in ETH. Loops borrow WETH; other debt is mostly stablecoins. The March 2026 loop bar is the oracle-cap event on 10 Mar. The April 2026 event (WETH at 100% utilisation) shows no loop liquidations.</p>
+    <div class="chart" id="c-liq" role="img" aria-label="Stacked bar chart of monthly liquidated wstETH collateral, loops versus other debt"></div>
+    <details><summary>Data table and full CSV</summary><div class="table-wrap" id="tbl-liq-month"></div><p><a href="data/liquidations.csv" download>Download every liquidation as CSV</a></p></details>
+  </div>
+
+  <div class="card">
+    <h3>Largest loop liquidations</h3>
+    <p class="caption">wstETH collateral with WETH debt, largest first. The four largest were all in the first two blocks of the oracle-cap event on 10 Mar 2026 (blocks 24626860–24626861).</p>
+    <div class="table-wrap" id="tbl-liq-loops"></div>
+    <details><summary>Largest wstETH liquidations with any debt</summary><div class="table-wrap" id="tbl-liq-all"></div></details>
+  </div>
+
   <footer>
     <p><strong>Method.</strong> Every figure is read directly from Ethereum at the last block before 00:00 UTC each day, from two independent public RPC providers that must agree exactly. Utilisation = total WETH variable debt ÷ total aWETH. Staking yield and borrow cost come from the change in wstETH's stETH-per-token rate and Aave's WETH borrow index over 7 days, so they capture every rate spike rather than a quoted average. The wstETH supply rate on Aave (under 0.1% a year) is left out.</p>
     <p><strong>Limits.</strong></p>
     <ul>
       <li>Daily readings miss intraday spikes in utilisation and rates.</li>
       <li>Carry is not profit: entry and exit costs, and the risk of selling wstETH below its exchange rate in a depeg, can outweigh a small carry.</li>
-      <li>Aave prices wstETH at its exchange rate, so a market depeg does not trigger liquidations, but it does hurt anyone forced to exit.</li>
+      <li>Aave values wstETH at its exchange rate, capped by a maximum growth speed, so a market depeg does not trigger liquidations, but it does hurt anyone forced to exit. A wrong cap setting can, as on 10 Mar 2026; the daily readings here do not show it, because it was fixed the same day.</li>
     </ul>
-    <p><strong>Coming next:</strong> liquidations, concentration among the largest loopers, health factors, and the same market on Spark and Morpho.</p>
+    <p><strong>Liquidations</strong> are Aave's <code>LiquidationCall</code> events with wstETH as collateral, from two log providers that must agree. Each day covers the blocks since the previous day's end-of-day block, so no block is missed or counted twice.</p>
+    <p><strong>Coming next:</strong> concentration among the largest loopers, health factors, and the same market on Spark and Morpho.</p>
   </footer>
 </main>
 
@@ -233,7 +259,13 @@ function table(el, cols, rows) {
   const body = t.createTBody();
   rows.forEach(r => {
     const tr = body.insertRow();
-    cols.forEach(c => { const td = tr.insertCell(); td.textContent = c.get(r); if (c.cls) td.className = c.cls(r) || ""; });
+    cols.forEach(c => {
+      const td = tr.insertCell();
+      const url = c.link ? c.link(r) : null;
+      if (url) { const a = document.createElement("a"); a.href = url; a.textContent = c.get(r); a.rel = "noopener"; td.appendChild(a); }
+      else td.textContent = c.get(r);
+      if (c.cls) td.className = c.cls(r) || "";
+    });
   });
   el.replaceChildren(t);
 }
@@ -376,6 +408,48 @@ function render(D) {
     { label: "Borrow cost", get: j => pct(d.borrow_cost_pct[j]) },
     { label: "Carry", get: j => signed(d.carry_pct[j]) },
   ], recent);
+
+  // 4: liquidations
+  const L = D.liquidations, ls = L.summary;
+  const eth = (x, dgt = 1) => (x == null) ? "–" : x.toLocaleString("en-US", { maximumFractionDigits: dgt, minimumFractionDigits: dgt }) + " ETH";
+  const num = (x, dgt = 0) => x.toLocaleString("en-US", { maximumFractionDigits: dgt, minimumFractionDigits: dgt });
+  const plural = (n, w) => num(n) + " " + w + (n === 1 ? "" : "s");
+  document.getElementById("t-liq-loop").textContent = num(ls.loop_n);
+  document.getElementById("t-liq-loop-note").textContent = eth(ls.loop_eth) + " of wstETH seized";
+  document.getElementById("t-liq-other").textContent = num(ls.other_n);
+  document.getElementById("t-liq-other-note").textContent = eth(ls.other_eth) + " of wstETH seized";
+  document.getElementById("t-liq-big").textContent = ls.loop_n ? eth(ls.loop_largest_eth) : "none";
+  document.getElementById("t-liq-30").textContent = plural(ls.all_last30_n, "liquidation");
+  document.getElementById("t-liq-30-note").textContent = plural(ls.loop_last30_n, "loop liquidation");
+  const mths = L.monthly.map(m => m.month + "-15");
+  const monthHover = (name) => "%{x|%b %Y}: %{y:,.1f} ETH<extra>" + name + "</extra>";
+  Plotly.react("c-liq", [
+    { x: mths, y: L.monthly.map(m => m.loop_eth), name: "Loops (WETH debt)", type: "bar",
+      marker: { color: t.s1, line: { color: t.surface, width: 1 } }, hovertemplate: monthHover("Loops (WETH debt)") },
+    { x: mths, y: L.monthly.map(m => m.other_eth), name: "Other debt", type: "bar",
+      marker: { color: t.s2, line: { color: t.surface, width: 1 } }, hovertemplate: monthHover("Other debt") },
+  ], baseLayout(t, { barmode: "stack", bargap: 0.35, showlegend: true,
+    yaxis: Object.assign(baseLayout(t).yaxis, { ticksuffix: "", title: { text: "ETH", font: { color: t.ink2 } } }) }), CONFIG);
+  table(document.getElementById("tbl-liq-month"), [
+    { label: "Month", get: m => m.month },
+    { label: "Loops", get: m => String(m.loop_n) },
+    { label: "Loops, ETH", get: m => num(m.loop_eth, 1) },
+    { label: "Other debt", get: m => String(m.other_n) },
+    { label: "Other, ETH", get: m => num(m.other_eth, 1) },
+  ], [...L.monthly].reverse());
+  const txLink = e => /^0x[0-9a-fA-F]{64}$/.test(e.tx) ? "https://etherscan.io/tx/" + e.tx : null;
+  const liqCols = [
+    { label: "Day", get: e => e.date, link: txLink },
+    { label: "Debt", get: e => e.debt_symbol },
+    { label: "Debt repaid", get: e => num(e.debt_repaid, 2) },
+    { label: "wstETH seized (ETH)", get: e => num(e.collateral_eth, 2) },
+    { label: "Borrower", get: e => e.user.slice(0, 6) + "…" + e.user.slice(-4),
+      link: e => /^0x[0-9a-fA-F]{40}$/.test(e.user) ? "https://etherscan.io/address/" + e.user : null },
+  ];
+  const loopsEl = document.getElementById("tbl-liq-loops");
+  if (L.largest_loops.length) table(loopsEl, liqCols, L.largest_loops);
+  else loopsEl.textContent = "No wstETH/WETH liquidations since 1 Jan 2024.";
+  table(document.getElementById("tbl-liq-all"), liqCols, L.largest);
 }
 
 let DATA = null;

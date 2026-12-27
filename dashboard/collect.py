@@ -14,6 +14,11 @@ Each day takes two Multicall3 reads:
 2. Rate-settings read on that day's strategy contract. Newer (v2) contracts answer
    getInterestRateDataBps(WETH) in basis points; older (v1) ones have fixed getters in ray.
    Both are asked in one Multicall3 with failures allowed, and the one that answers is kept.
+
+Panel 4 also fetches Aave's LiquidationCall events with wstETH as collateral, day by day
+(blocks after the previous day's end-of-day block, up to this day's), from two log
+providers: MEV Blocker (10,000 blocks per request) and Tenderly (1,500). Most free RPCs
+allow 100 blocks or fewer. The debt tokens' symbols and decimals are read once and saved.
 """
 import argparse, json, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -29,6 +34,11 @@ from collect_data import (A_WETH, DEBT_WETH, MULTICALL, POOL, PROVIDERS, WETH, W
                           Rpc, call, day_end, last_block_before, load, run)
 
 RAW = HERE / "data/raw"
+LOG_PROVIDERS = {"mevblocker": ("https://rpc.mevblocker.io", 10_000),
+                 "tenderly": ("https://gateway.tenderly.co/public/mainnet", 1_500)}
+LOGS_FROM = date(2024, 1, 1)
+LIQUIDATION = "0x" + keccak(text="LiquidationCall(address,address,address,uint256,uint256,address,bool)").hex()
+WSTETH_TOPIC = "0x" + WSTETH[2:].lower().rjust(64, "0")
 BACKTEST_BLOCKS = HERE.parent / "backtest/data/raw/blocks.jsonl"
 START = date(2023, 12, 24)  # 7-day windows complete on 1 Jan 2024
 RESERVE_FIELDS = 15  # getReserveData returns a 15-word struct
@@ -104,6 +114,58 @@ def read_day(rpc, n):
     }
 
 
+class LogRpc(Rpc):
+    """The backtest's RPC client, pointed at a log provider, with its block-range limit."""
+
+    def __init__(self, name):
+        super().__init__("drpc")  # sets up the session store; name and url replaced below
+        self.name, (self.url, self.max_range) = name, LOG_PROVIDERS[name]
+
+
+def address(word_hex):
+    return "0x" + word_hex[-40:].lower()
+
+
+def decode_liquidation(log):
+    d = log["data"][2:]
+    w = [d[i:i + 64] for i in range(0, len(d), 64)]
+    return {
+        "block": int(log["blockNumber"], 16),
+        "tx": log["transactionHash"],
+        "log_index": int(log["logIndex"], 16),
+        "collateral_asset": address(log["topics"][1]),
+        "debt_asset": address(log["topics"][2]),
+        "user": address(log["topics"][3]),
+        "debt_to_cover": str(int(w[0], 16)),
+        "collateral_amount": str(int(w[1], 16)),
+        "liquidator": address(w[2]),
+        "receive_atoken": bool(int(w[3], 16)),
+    }
+
+
+def liquidations(rpc, first, last):
+    """wstETH-collateral liquidations in blocks first..last, split to the provider's limit."""
+    out = []
+    for lo in range(first, last + 1, rpc.max_range):
+        hi = min(last, lo + rpc.max_range - 1)
+        logs = rpc("eth_getLogs", [{"address": POOL, "fromBlock": hex(lo), "toBlock": hex(hi),
+                                    "topics": [LIQUIDATION, WSTETH_TOPIC]}])
+        out += [decode_liquidation(x) for x in logs if not x.get("removed")]
+    return sorted(out, key=lambda x: (x["block"], x["log_index"]))
+
+
+def save_tokens(rpc, assets):
+    """Symbol and decimals of each debt token, read once into tokens.json."""
+    path = RAW / "tokens.json"
+    tokens = json.loads(path.read_text()) if path.exists() else {}
+    for a in sorted(set(assets) - set(tokens)):
+        sym = rpc("eth_call", [{"to": a, "data": "0x" + call("symbol()").hex()}, "latest"])
+        dec = rpc("eth_call", [{"to": a, "data": "0x" + call("decimals()").hex()}, "latest"])
+        tokens[a] = {"symbol": decode(["string"], bytes.fromhex(sym[2:]))[0],
+                     "decimals": int(dec, 16)}
+    path.write_text(json.dumps(tokens, indent=1, sort_keys=True) + "\n")
+
+
 def seed_blocks(path, days):
     """Copy end-of-day blocks the backtest already found, to skip searching for them."""
     if not BACKTEST_BLOCKS.exists():
@@ -152,6 +214,24 @@ def main():
         jobs = [ex.submit(run, ready, RAW / f"reads_{r.name}.jsonl", read, [r]) for r in rpcs]
         for j in jobs:
             failed += j.result()[1]
+
+    # Panel 4: each day covers the blocks after the previous day's end-of-day block.
+    log_days = [d for d in ready if d >= LOGS_FROM and (d - timedelta(1)).isoformat() in blocks]
+    span = lambda d: (blocks[(d - timedelta(1)).isoformat()]["block"] + 1, blocks[d.isoformat()]["block"])
+
+    def liq(rpc, d):
+        first, last = span(d)
+        return {"from_block": first, "to_block": last, "events": liquidations(rpc, first, last)}
+
+    log_rpcs = [LogRpc(n) for n in LOG_PROVIDERS]
+    with ThreadPoolExecutor(len(log_rpcs)) as ex:
+        jobs = [ex.submit(run, log_days, RAW / f"liquidations_{r.name}.jsonl", liq, [r]) for r in log_rpcs]
+        results = [j.result() for j in jobs]
+    for done, f in results:
+        failed += f
+    assets = {e["debt_asset"] for done, _ in results for row in done.values() for e in row["events"]}
+    save_tokens(rpcs[0], assets | {WETH.lower()})
+
     if failed:
         raise SystemExit(f"{len(failed)} items failed; rerun to retry only those")
     print(f"collected {days[0]} to {days[-1]}")
