@@ -1,17 +1,17 @@
-# wstETH/WETH loop risk monitor
+# Aave v3 wstETH/WETH loop risk monitor
 
 A daily dashboard for wstETH/WETH looping on Aave v3 Ethereum, the same market as
 `../backtest/`. Python reads public RPCs, writes CSVs and a static page, and GitHub Actions
-publishes it to GitHub Pages every day. The plan and findings are in `dashboard_plan.md`.
+publishes it to GitHub Pages every day: https://rajatjn733.github.io/aave-loop-risk-monitor/ What each panel shows, how the data is checked, and what was found are in `DESIGN.md`.
 
-Built so far: panel 1 (WETH utilisation and the rate curve), panel 2 (carry), panel 3
-(concentration among loopers) and panel 4 (liquidations).
+Panels: 1. WETH utilisation and the rate curve, 2. carry, 3. concentration among loopers,
+4. liquidations.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `collect.py` | Daily end-of-day reads from two free RPCs (dRPC and Blast), and wstETH liquidation events from two log providers (MEV Blocker and Tenderly). Resumable; reuses `backtest/collect_data.py` |
+| `collect.py` | Daily end-of-day reads from two free RPCs (dRPC and Blast), and wstETH liquidation events from two log providers (MEV Blocker and Tenderly), then runs panel 3's replay. Resumable; reuses `backtest/collect_data.py` |
 | `positions.py` | Panel 3: replays wstETH-collateral and WETH-debt events per address from the market's launch, checks the result against the contracts, and saves the state and daily concentration figures |
 | `build.py` | Data checks, then `data/processed/*.csv` and `site/data.json`. Publishes nothing if a check fails |
 | `validate.py` | Compares the dashboard's history with the backtest's data and the rate-settings reference |
@@ -28,7 +28,7 @@ Built so far: panel 1 (WETH utilisation and the rate curve), panel 2 (carry), pa
 From the repo root:
 
 ```
-.venv/bin/python dashboard/collect.py      # first run about 3 hours (panel 3 replays every event since 2023); committed state makes later runs seconds
+.venv/bin/python dashboard/collect.py      # fetches only days not yet in data/raw/, usually seconds
 .venv/bin/python dashboard/build.py
 .venv/bin/python dashboard/validate.py
 .venv/bin/python -m pytest -q dashboard/tests

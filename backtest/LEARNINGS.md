@@ -90,13 +90,13 @@ Shocks were injected into real data from 1 Jun 2026; positions opened 1 May 2026
 ## 6. Open questions
 
 1. What caused the April 2026 event?
-2. Why did the WETH borrow rate sit at 5.00% at 100% utilisation? Check Aave governance for a rate-model change.
+2. ~~Why did the WETH borrow rate sit at 5.00% at 100% utilisation?~~ **Answered** by the dashboard's daily reads of the rate settings (`../dashboard/DESIGN.md`, finding 3): on 20 Apr 2026 (block 24918924) governance set WETH's curve to a 94% kink, 0% base, 2% slope 1 and 3% slope 2, so the rate at 100% utilisation was 5.00%. The settings went back to 92% / 2.35% / 6% on 18 May 2026.
 3. Does a real looper's wallet history match the backtest? (Step 6.)
 
 ## 7. Next steps (step 6)
 
 1. Compare the backtest with a real looper's wallet.
-2. Answer open questions 1 and 2.
+2. Answer open question 1.
 3. Publish: GitHub repo, interactive chart, and a write-up with a recommended leverage range.
 
 ## 8. Files

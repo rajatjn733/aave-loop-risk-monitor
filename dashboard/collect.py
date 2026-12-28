@@ -251,7 +251,14 @@ def main():
         raise SystemExit(f"{len(failed)} items failed; rerun to retry only those")
 
     # Panel 3: replay balance events up to the last day, then check against the contracts.
-    positions.run(LogRpc("mevblocker"), rpcs[0], *position_inputs())
+    # MEV Blocker first (10,000 blocks per request); Tenderly if it refuses or fails.
+    try:
+        rpc = LogRpc("mevblocker")
+        positions.run(rpc, rpcs[0], *position_inputs(), step=rpc.max_range)
+    except RuntimeError as e:
+        print(f"positions: MEV Blocker failed ({str(e)[:120]}); retrying with Tenderly")
+        rpc = LogRpc("tenderly")
+        positions.run(rpc, rpcs[0], *position_inputs(), step=rpc.max_range)
     print(f"collected {days[0]} to {days[-1]}")
 
 
