@@ -5,7 +5,7 @@ Purpose: test how much leverage on a wstETH/WETH loop was worth taking on Aave v
 
 ## 1. The answer in one paragraph
 
-Looping wstETH against WETH on Aave v3 paid well in 2023 and 2024, but the gap between staking yield and borrow cost shrank every year and turned leverage into a loss in 2026. Over the full sample, fixed leverage beat holding at every level, yet a six-month position beat holding only about half the time. While Aave prices wstETH at its exchange rate, the main risk is **exit risk** (selling into a depeg or being unable to unwind), not liquidation. Liquidation risk returns only if the oracle follows the market price, as it did before June 2023. Moderate leverage is defensible; 8x to 10x is not.
+Looping wstETH against WETH on Aave v3 paid well in 2023 and 2024, but the gap between staking yield and borrow cost shrank every year, and by 2026 it was too thin to cover entry and exit costs, so leverage underperformed holding. Over the full sample, fixed leverage beat holding at every level, yet a six-month position beat holding only about half the time. While Aave prices wstETH at its exchange rate, the main risk is **exit risk** (selling into a depeg or being unable to unwind), not liquidation. Liquidation risk returns only if the oracle follows the market price, as it did before June 2023. Moderate leverage is defensible; 8x to 10x is not.
 
 ## 2. Findings
 
@@ -25,12 +25,12 @@ Looping wstETH against WETH on Aave v3 paid well in 2023 and 2024, but the gap b
 
 Net APY includes entry and exit costs.
 
-1. **The carry has been shrinking.** Staking yield minus WETH borrow cost: +0.82% (2023), +0.56% (2024), +0.22% (2025), +0.09% (2026). Each turn of leverage adds roughly this gap.
+1. **The carry has been shrinking.** Staking yield minus WETH borrow cost: +0.82% (2023), +0.56% (2024), +0.22% (2025), +0.09% (2026). Each turn of leverage adds roughly this gap, before costs. The 2026 carry was still positive: with costs set to zero, 10x earns 2.92% against 2.41% for holding, and 5x earns 2.63%. Entry and exit costs turn that into 0.80% against 2.29%.
 2. **The full-sample result is flattering.** It is driven mostly by 2023. Always show results by year and across start dates next to it.
 3. **Leverage changes how much you win or lose, not whether you win.** Every fixed level beat holding in the same 20 of 41 six-month windows, because gains and costs both scale with leverage minus one.
 4. **Entry and exit costs matter for short holds.** At 10x they are about 1.3% of equity, which is large against a carry under 0.5% a year.
 5. **The carry rule did worse than holding at every leverage.** The 7-day signal flips often, and each round trip at high leverage is expensive. Its settings were fixed in advance and not tuned, to avoid overfitting.
-6. **Costs are a second-order issue.** A 0.20% swap cost instead of 0.05% takes 10x from 7.22% to 6.33%. Gas barely matters at 100 ETH.
+6. **Costs are a second-order issue over the full sample, but they decided 2026** (finding 1). A 0.20% swap cost instead of 0.05% takes 10x from 7.22% to 6.33%. Gas barely matters at 100 ETH.
 
 ### Risk (step 5)
 
@@ -55,7 +55,7 @@ Shocks were injected into real data from 1 Jun 2026; positions opened 1 May 2026
 
 12. **Aave's wstETH oracle changed on 24 Jun 2023.** Before: market stETH price (0.73% below to 0.25% above the exchange rate). After: exchange rate, through two later oracle contract changes (18 Mar 2024, 28 Jun 2025).
 13. **E-mode limits rose on 31 Jan 2024**, from 90% LTV and 93% threshold to 93% and 95%. The liquidation bonus stayed at 1%. 10x needed exactly 90% LTV before then, with no room to spare.
-14. **The April 2026 event.** WETH utilisation hit 100% on 18 Apr and stayed there until 29 Apr. WETH borrowing was frozen 19–20 Apr. stETH fell to 0.9938 ETH on 20 Apr. The daily borrow rate peaked at 8.35%, then sat at 5.00% at 100% utilisation. The 10x position lost about 6% of market value and recovered; its health factor did not move.
+14. **The April 2026 event.** It followed the Kelp DAO rsETH bridge exploit of 18 Apr (open question 1). WETH utilisation hit 100% on 18 Apr and stayed there until 29 Apr. WETH borrowing was frozen 19–20 Apr. stETH fell to 0.9938 ETH on 20 Apr. The daily borrow rate peaked at 8.35%, then sat at 5.00% at 100% utilisation. The 10x position lost about 6% of market value and recovered; its health factor did not move.
 15. **Caps sometimes blocked entry.** The WETH borrow cap and wstETH supply cap were reached at times, and both reserves were frozen on 29 Oct 2026. Neither reserve was paused at any daily snapshot, so repaying and withdrawing stayed possible.
 
 ## 3. Method learnings
@@ -89,15 +89,14 @@ Shocks were injected into real data from 1 Jun 2026; positions opened 1 May 2026
 
 ## 6. Open questions
 
-1. What caused the April 2026 event?
-2. ~~Why did the WETH borrow rate sit at 5.00% at 100% utilisation?~~ **Answered** by the dashboard's daily reads of the rate settings (`../dashboard/DESIGN.md`, finding 3): on 20 Apr 2026 (block 24918924) governance set WETH's curve to a 94% kink, 0% base, 2% slope 1 and 3% slope 2, so the rate at 100% utilisation was 5.00%. The settings went back to 92% / 2.35% / 6% on 18 May 2026.
+1. ~~What caused the April 2026 event?~~ **Answered:** the Kelp DAO exploit. On 18 Apr 2026 at 17:35 UTC a forged LayerZero message released 116,500 rsETH from Kelp's bridge. The attacker supplied part of it to Aave and borrowed WETH, including about 52,854 WETH on Ethereum Core. Withdrawals then exhausted WETH liquidity. Sources: [Aave incident report](https://governance.aave.com/t/rseth-incident-report-april-20-2026/24580), [Glassnode](https://insights.glassnode.com/anatomy-of-a-liquidity-freeze/). For a looper this means exit liquidity can vanish because of a collateral they don't hold.
+2. ~~Why did the WETH borrow rate sit at 5.00% at 100% utilisation?~~ **Answered** by the dashboard's daily reads of the rate settings (`../dashboard/DESIGN.md`, finding 3): on 20 Apr 2026 (block 24918924) Aave's Risk Steward set WETH's curve to a 94% kink, 0% base, 2% slope 1 and 3% slope 2, so the rate at 100% utilisation was 5.00%. The settings went back to 92% / 2.35% / 6% on 18 May 2026.
 3. Does a real looper's wallet history match the backtest? (Step 6.)
 
 ## 7. Next steps (step 6)
 
 1. Compare the backtest with a real looper's wallet.
-2. Answer open question 1.
-3. Publish: GitHub repo, interactive chart, and a write-up with a recommended leverage range.
+2. Publish a write-up with a recommended leverage range.
 
 ## 8. Files
 

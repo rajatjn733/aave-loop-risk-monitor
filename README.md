@@ -9,16 +9,17 @@ Looping means depositing wstETH on Aave, borrowing WETH against it, buying more 
 
 **From the backtest** (details in [`backtest/LEARNINGS.md`](backtest/LEARNINGS.md)):
 
-- **The carry has shrunk every year.** Staking yield minus WETH borrow cost was +0.82% in 2023, +0.56% in 2024, +0.22% in 2025 and +0.09% in 2026 (to 30 Nov). Each turn of leverage adds roughly this gap, so in 2026 every leveraged position did worse than simply holding wstETH (10x: 0.80% against 2.29%).
+- **The carry has shrunk every year.** Staking yield minus WETH borrow cost was +0.82% in 2023, +0.56% in 2024, +0.22% in 2025 and +0.09% in 2026 (to 30 Nov). Each turn of leverage adds roughly this gap, before costs.
+- **In 2026 costs, not negative carry, made leverage lose to holding.** Without costs, 10x would have earned 2.92% against 2.41% for holding. With entry and exit costs it earned 0.80% against 2.29%: the carry was too thin to pay for the round trip in 11 months.
 - **The full-sample result flatters.** Fixed 10x earned 7.22% a year over the sample against 3.26% for holding, but mostly from 2023. A six-month position beat holding only about half the time, at every leverage.
 - **The main risk is exit, not liquidation.** Aave values wstETH at its exchange rate, so a market depeg can't liquidate a loop, but a forced exit at the bottom costs about leverage × depeg. Moderate leverage is defensible; 8–10x is not.
 
 **From the dashboard** (details in [`dashboard/DESIGN.md`](dashboard/DESIGN.md)):
 
-- **The oracle can still liquidate loops through its settings.** On 10 Mar 2026 a price-cap setting made Aave value wstETH 2.84% below its exchange rate for four hours. About 20 loops at around 14x were liquidated within seconds, about 10,580 ETH of wstETH in all. Daily data misses it entirely.
+- **The oracle can still liquidate loops through its settings.** On 10 Mar 2026 a price-cap setting made Aave value wstETH 2.84% below its exchange rate for four hours. Twenty loops were liquidated within seconds, 8,610 wstETH (10,580 ETH) in all; the largest was at about 14x. Daily data misses it entirely. This is an independent on-chain reconstruction of a known incident: [Chaos Labs' post-mortem](https://governance.aave.com/t/post-mortem-exchange-rate-misallignment-on-wsteth-core-and-prime-instances/24269) gives the cause and reports about 10,938 wstETH across 34 accounts on Aave's Core and Prime markets together, while this repo covers Core only.
 - **The trade is concentrated.** About 600 addresses loop wstETH against WETH, but the top 10 hold about 90% of the loop debt, and two subvaults of one vault (Mellow's strETH) hold about 55%.
-- **Real loopers run more leverage than the backtest supports.** Of the 20 largest positions, 15 back their debt with wstETH alone, and 11 of those run 9–18x.
-- **Governance capped the borrow rate during the April 2026 squeeze.** With WETH at 100% utilisation, the rate settings were cut so the maximum rate was 5%. This answers one of the backtest's open questions.
+- **Real loopers run more leverage than the backtest supports.** On 27 Dec 2026, 14 of the 20 largest positions backed their debt with wstETH alone, and 10 of those ran 9–18x. The dashboard has the current figures.
+- **The April 2026 squeeze came from outside this trade.** On 18 Apr an attacker took 116,500 rsETH from Kelp DAO's bridge and borrowed WETH against part of it on Aave; withdrawals then took WETH to 100% utilisation ([Aave incident report](https://governance.aave.com/t/rseth-incident-report-april-20-2026/24580)). On 20 Apr Aave's Risk Steward cut the rate settings so the maximum borrow rate was 5%.
 
 ![Net APY against maximum drawdown by leverage](backtest/results/apy_vs_drawdown.png)
 
