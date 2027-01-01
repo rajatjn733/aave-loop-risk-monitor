@@ -1093,3 +1093,4 @@
 {"date": "2026-12-28", "from_block": 26725106, "to_block": 26732258, "events": []}
 {"date": "2026-12-29", "from_block": 26732259, "to_block": 26739405, "events": []}
 {"date": "2026-12-30", "from_block": 26739406, "to_block": 26746549, "events": []}
+{"date": "2026-12-31", "from_block": 26746550, "to_block": 26753698, "events": [{"block": 26748530, "tx": "0x23dd55f46e91ac002037d75552fb322548686e7db5488ff6211c80bb5bf1a05f", "log_index": 593, "collateral_asset": "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0", "debt_asset": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", "user": "0xd28c4fcc1925c4565074f263416260f7f1760229", "debt_to_cover": "281575608603804465", "collateral_amount": "226451335992808492", "liquidator": "0xb1e4c92cd34350245d2eb9fdabb40ab6b0bbe14e", "receive_atoken": false}]}
